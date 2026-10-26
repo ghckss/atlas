@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync, verify } from "node:crypto";
 import test from "node:test";
 
 import {
@@ -50,9 +51,12 @@ test("GoogleCalendarEventSink creates timed events through OAuth", async () => {
     init?: RequestInit;
   }> = [];
   const sink = new GoogleCalendarEventSink({
-    clientId: "client-id",
-    clientSecret: "client-secret",
-    refreshToken: "refresh-token",
+    authentication: {
+      type: "oauth",
+      clientId: "client-id",
+      clientSecret: "client-secret",
+      refreshToken: "refresh-token"
+    },
     calendarId: "primary",
     defaultDurationMinutes: 45,
     fetch: async (url, init) => {
@@ -120,9 +124,12 @@ test("GoogleCalendarEventSink lists Google Calendar events through OAuth", async
     init?: RequestInit;
   }> = [];
   const sink = new GoogleCalendarEventSink({
-    clientId: "client-id",
-    clientSecret: "client-secret",
-    refreshToken: "refresh-token",
+    authentication: {
+      type: "oauth",
+      clientId: "client-id",
+      clientSecret: "client-secret",
+      refreshToken: "refresh-token"
+    },
     calendarId: "primary",
     defaultDurationMinutes: 45,
     fetch: async (url, init) => {
@@ -208,6 +215,75 @@ test("GoogleCalendarEventSink lists Google Calendar events through OAuth", async
         notes: undefined
       }
     ]
+  );
+});
+
+test("GoogleCalendarEventSink authenticates with a signed service account JWT", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" }
+  });
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const sink = new GoogleCalendarEventSink({
+    authentication: {
+      type: "service-account",
+      clientEmail: "atlas@example-project.iam.gserviceaccount.com",
+      privateKey
+    },
+    calendarId: "owner@example.com",
+    defaultDurationMinutes: 60,
+    now: () => Date.parse("2026-09-23T00:00:00.000Z"),
+    fetch: async (url, init) => {
+      requests.push({ url: String(url), init });
+
+      if (String(url) === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "service-token" }), {
+          status: 200
+        });
+      }
+
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }
+  });
+
+  await sink.listEvents({
+    startsAtFrom: new Date("2026-09-22T15:00:00.000Z"),
+    startsAtTo: new Date("2026-09-23T15:00:00.000Z"),
+    timezone: "Asia/Seoul"
+  });
+
+  const tokenBody = new URLSearchParams(String(requests[0].init?.body));
+  const assertion = tokenBody.get("assertion") ?? "";
+  const [header, claims, signature] = assertion.split(".");
+  const decodedClaims = JSON.parse(
+    Buffer.from(claims, "base64url").toString("utf8")
+  );
+
+  assert.equal(
+    tokenBody.get("grant_type"),
+    "urn:ietf:params:oauth:grant-type:jwt-bearer"
+  );
+  assert.equal(decodedClaims.iss, "atlas@example-project.iam.gserviceaccount.com");
+  assert.equal(
+    decodedClaims.scope,
+    "https://www.googleapis.com/auth/calendar.events"
+  );
+  assert.equal(decodedClaims.aud, "https://oauth2.googleapis.com/token");
+  assert.equal(decodedClaims.exp - decodedClaims.iat, 3600);
+  assert.equal(
+    verify(
+      "RSA-SHA256",
+      Buffer.from(`${header}.${claims}`),
+      publicKey,
+      Buffer.from(signature, "base64url")
+    ),
+    true
+  );
+  assert.match(requests[1].url, /calendars\/owner%40example\.com\/events/);
+  assert.equal(
+    (requests[1].init?.headers as Record<string, string>).authorization,
+    "Bearer service-token"
   );
 });
 

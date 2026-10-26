@@ -7,14 +7,31 @@ import type {
   CreatedCalendarEvent
 } from "../../application";
 import { formatLocalDateTime, parseLocalDateTime } from "../../application";
+import { createSign } from "node:crypto";
+
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const GOOGLE_CALENDAR_EVENTS_SCOPE =
+  "https://www.googleapis.com/auth/calendar.events";
+
+export type GoogleCalendarAuthentication =
+  | {
+      type: "oauth";
+      clientId: string;
+      clientSecret: string;
+      refreshToken: string;
+    }
+  | {
+      type: "service-account";
+      clientEmail: string;
+      privateKey: string;
+    };
 
 export interface GoogleCalendarEventSinkOptions {
-  clientId: string;
-  clientSecret: string;
-  refreshToken: string;
+  authentication: GoogleCalendarAuthentication;
   calendarId: string;
   defaultDurationMinutes: number;
   fetch?: typeof fetch;
+  now?: () => number;
 }
 
 export class GoogleCalendarEventSink implements CalendarEventSink, CalendarEventSource {
@@ -122,17 +139,12 @@ export class GoogleCalendarEventSink implements CalendarEventSink, CalendarEvent
   }
 
   private async fetchAccessToken(): Promise<string> {
-    const response = await this.fetchFn("https://oauth2.googleapis.com/token", {
+    const response = await this.fetchFn(GOOGLE_TOKEN_URL, {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded"
       },
-      body: new URLSearchParams({
-        client_id: this.options.clientId,
-        client_secret: this.options.clientSecret,
-        refresh_token: this.options.refreshToken,
-        grant_type: "refresh_token"
-      }).toString()
+      body: this.createAccessTokenRequestBody()
     });
     const responseText = await response.text();
 
@@ -151,6 +163,56 @@ export class GoogleCalendarEventSink implements CalendarEventSink, CalendarEvent
 
     return accessToken;
   }
+
+  private createAccessTokenRequestBody(): string {
+    const authentication = this.options.authentication;
+
+    if (authentication.type === "oauth") {
+      return new URLSearchParams({
+        client_id: authentication.clientId,
+        client_secret: authentication.clientSecret,
+        refresh_token: authentication.refreshToken,
+        grant_type: "refresh_token"
+      }).toString();
+    }
+
+    return new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: createServiceAccountAssertion(
+        authentication,
+        this.options.now?.() ?? Date.now()
+      )
+    }).toString();
+  }
+}
+
+function createServiceAccountAssertion(
+  authentication: Extract<
+    GoogleCalendarAuthentication,
+    { type: "service-account" }
+  >,
+  nowMs: number
+): string {
+  const issuedAt = Math.floor(nowMs / 1000);
+  const header = encodeBase64UrlJson({ alg: "RS256", typ: "JWT" });
+  const claims = encodeBase64UrlJson({
+    iss: authentication.clientEmail,
+    scope: GOOGLE_CALENDAR_EVENTS_SCOPE,
+    aud: GOOGLE_TOKEN_URL,
+    iat: issuedAt,
+    exp: issuedAt + 60 * 60
+  });
+  const unsignedToken = `${header}.${claims}`;
+  const signer = createSign("RSA-SHA256");
+  signer.update(unsignedToken);
+  signer.end();
+  const signature = signer.sign(authentication.privateKey).toString("base64url");
+
+  return `${unsignedToken}.${signature}`;
+}
+
+function encodeBase64UrlJson(value: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 }
 
 function toGoogleCalendarEventBody(

@@ -1,136 +1,156 @@
-# AI Assistant Platform
+# Atlas
 
-Hermes Agent를 중심으로 Discord, n8n, PostgreSQL, pgvector, MCP 연동을 분리해 구성하는 개인 및 소규모 개발팀용 AI Assistant Platform입니다.
+[![CI](https://github.com/ghckss/atlas/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ghckss/atlas/actions/workflows/ci.yml)
 
-## 초기 범위
+Discord를 사용자 인터페이스로 삼아 대화, 일정, 뉴스, 기억, 개발 작업을 연결하는 개인 AI Assistant Platform입니다.
 
-- Discord 서버 내 mention 기반 대화
-- 장기 기억과 세션 기록 관리
-- PostgreSQL + pgvector 기반 영구 데이터 구조
-- Mem0 Platform REST 기반 External Memory 연동
-- n8n JSON export 기반 뉴스 브리핑 Workflow와 API 동기화
-- Hermes runtime 기반 Google News 및 수동 RSS/JSON 뉴스 수집 엔드포인트
-- GitHub MCP와 Filesystem MCP 확장 지점
-- Task Planner와 Soul Pipeline
+**Atlas**는 Discord, Memory, Workflow와 외부 도구를 포함한 전체 플랫폼이고, **Hermes**는 Atlas 안에서 요청을 해석하고 Task Planner와 Soul Pipeline을 실행하는 Agent Runtime입니다.
 
-## 개발 명령
+- Discord mention 기반 자연어 대화와 Thread 문맥 유지
+- Google Calendar 일정 등록·조회, 일간·월간 브리핑
+- Google News/RSS 수집과 n8n 뉴스 브리핑
+- Mem0 장기 기억, PostgreSQL·pgvector 데이터 모델
+- GitHub·Filesystem 작업 보조를 위한 MCP 경계
+- 코드 변경과 commit/push를 분리한 Owner 승인 흐름
+- n8n Scheduler, PostgreSQL, pgvector, Mem0, MCP를 port/adapter로 분리한 구조
 
-```bash
-pnpm install
-pnpm typecheck
-pnpm test
-pnpm validate:workflows
-pnpm n8n:sync
-pnpm validate
+## 기능 상태
+
+상태는 공개 저장소에서 확인 가능한 코드와 자동화 테스트를 기준으로 표시합니다. `운영 중`은 실제 배포 인스턴스에서 확인된 경우에만 사용할 상태이며, 공개 저장소만으로 운영 상태를 증명할 수 없어 아래 표에서는 별도로 주장하지 않습니다.
+
+| 기능 | 상태 | 공개 저장소에서 확인 가능한 범위 |
+| --- | --- | --- |
+| Discord 대화 | 구현 완료 | Gateway, mention routing, Template/OpenAI/Codex CLI provider와 자동화 테스트 |
+| Discord Thread 문맥 처리 | 구현 완료 | 최근 20개 메시지를 최대 6,000자로 구성하고 기존 Thread를 재사용 |
+| Google Calendar | 선택적 연동 | OAuth·서비스 계정, 등록·조회·브리핑 공통 client, mock HTTP 테스트 |
+| 뉴스 브리핑 | 선택적 연동 | Google News/RSS 수집, n8n JSON workflow, Discord 전송 검증 |
+| 장기 기억 | 선택적 연동 | Mem0 adapter는 runtime 연결 완료. PostgreSQL·pgvector는 스키마/검색 SQL까지 구현 |
+| GitHub 작업 보조 | 확장 지점 | MCP port와 application service 테스트 완료, 실제 MCP transport adapter는 미포함 |
+| Filesystem 분석 | 확장 지점 | 허용 경로 검증 service 테스트 완료, 실제 MCP transport adapter는 미포함 |
+| Git 승인 흐름 | 구현 완료 | 변경 감지, 기존 dirty worktree 차단, Owner의 별도 commit/push 승인 테스트 |
+| Task Planner | 구현 완료 | 요청 키워드에 따라 필요한 최소 Soul을 결정하는 규칙 기반 planner |
+| Soul Pipeline | 구현 완료 | 선택된 Soul을 순차 실행하고 이전 결과를 다음 단계에 전달 |
+
+운영 여부와 선택적 연동은 환경 구성에 따라 달라집니다. 공개 데모 화면은 개인정보가 제거된 실제 캡처만 사용하며, 현재 필요한 목록과 저장 위치는 [스크린샷 가이드](docs/screenshots/README.md)에 정리했습니다.
+
+## 아키텍처
+
+```mermaid
+flowchart LR
+    Discord[Discord<br/>사용자 인터페이스] --> Atlas[Atlas Runtime<br/>routing · policy · orchestration]
+    Atlas --> Planner[Task Planner<br/>최소 Soul 선택]
+    Planner --> Pipeline[Soul Pipeline<br/>순차 실행]
+    Pipeline --> Hermes[Hermes<br/>추론 · 의사결정]
+
+    Atlas --> PG[(PostgreSQL · pgvector<br/>영구 데이터 모델 · 벡터 검색)]
+    Atlas --> Mem0[Mem0<br/>선택적 장기 기억]
+    Atlas --> GitHub[GitHub MCP<br/>저장소 접근 경계]
+    Atlas --> FS[Filesystem MCP<br/>허용 경로 접근 경계]
+    Atlas --> Calendar[Google Calendar<br/>일정 원본]
+    Atlas <--> N8N[n8n<br/>Scheduler · 외부 Workflow]
 ```
 
-## 로컬 MVP 실행
+- **Hermes**: 사용자 요청의 추론과 의사결정
+- **n8n**: 정시 실행, 외부 trigger와 workflow 전달
+- **PostgreSQL·pgvector / Mem0**: 관계형 데이터·벡터 검색 모델과 선택적 외부 장기 기억
+- **MCP**: GitHub와 파일시스템 같은 외부 도구를 policy/adapter 뒤에서 접근
+- **Discord**: mention, Thread, Slash Command, Modal 기반 사용자 인터페이스
+
+구현 계층과 설계 판단은 [Architecture](docs/architecture.md)에 자세히 설명합니다.
+
+## 5분 로컬 데모
+
+Node.js 22+와 pnpm 10.13.1이 필요합니다. 외부 계정, 실제 LLM API key, PostgreSQL 없이 health와 mention routing, Task Planner, Soul Pipeline을 확인할 수 있습니다.
 
 ```bash
+git clone https://github.com/ghckss/atlas.git
+cd atlas
+pnpm install --frozen-lockfile
 cp .env.example .env
 pnpm dev
 ```
 
-최소 실행에 필요한 값:
-
-- `DISCORD_BOT_USER_ID`
-- `N8N_WEBHOOK_SECRET`
-
-로컬 HTTP 엔드포인트:
-
-- `GET /health`
-- `GET /news/articles`
-- `POST /discord/message`
-- `POST /webhooks/news-briefing`
-
-실제 Discord Gateway 연결:
+다른 터미널에서 health endpoint를 확인합니다.
 
 ```bash
-DISCORD_ENABLE_GATEWAY=true pnpm dev
+curl http://localhost:3000/health
 ```
 
-Gateway 연결에는 `DISCORD_BOT_TOKEN`, `DISCORD_BOT_USER_ID`가 필요합니다. Discord mention 대화는 봇이 접근 가능한 서버 내 모든 채널에서 동작합니다. Discord Developer Portal에서 Message Content Intent도 활성화해야 mention 메시지 내용을 읽을 수 있습니다.
-
-PostgreSQL/pgvector:
+Template Provider로 Discord mention 요청을 시뮬레이션합니다.
 
 ```bash
-docker compose up -d postgres
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/hermes pnpm db:migrate
+curl -X POST http://localhost:3000/discord/message \
+  -H 'content-type: application/json' \
+  -d '{
+    "id": "demo-message-1",
+    "authorId": "demo-user",
+    "channelId": "demo-channel",
+    "content": "<@demo-bot> 이 프로젝트 구조를 설명해줘",
+    "mentionedUserIds": ["demo-bot"],
+    "projectId": "atlas"
+  }'
 ```
 
-Mem0 External Memory:
+기본값은 `LLM_PROVIDER=template`, `DISCORD_ENABLE_GATEWAY=false`, `GOOGLE_CALENDAR_ENABLED=false`, `DISCORD_GIT_APPROVAL_ENABLED=false`입니다. 따라서 이 단계에서는 실제 모델 답변, Discord 접속, 일정, 외부 기억, 파일 변경이나 push를 수행하지 않습니다.
+
+## 전체 운영 구성
+
+필요한 기능만 순서대로 활성화합니다.
+
+1. `docker compose up -d postgres`와 `pnpm db:migrate`로 PostgreSQL·pgvector 스키마를 준비합니다.
+2. Discord Bot token, user/application ID와 Owner ID를 설정하고 `DISCORD_ENABLE_GATEWAY=true`로 Gateway를 켭니다.
+3. 실제 추론은 `LLM_PROVIDER=openai` 또는 `LLM_PROVIDER=codex-cli` 중 하나를 선택합니다.
+4. 장기 기억이 필요하면 `MEM0_API_KEY`를 설정합니다.
+5. n8n API와 Discord 채널 값을 설정하고 `pnpm n8n:sync`로 Git의 workflow JSON을 동기화합니다.
+6. Google Calendar는 OAuth 또는 서비스 계정 중 하나를 선택해 활성화합니다.
+7. GitHub·Filesystem MCP는 허용 작업과 workspace 경계를 구현하는 transport adapter를 추가해 연결합니다.
+8. 코드 변경을 허용할 때만 Codex CLI sandbox를 `workspace-write`로 바꾸고 Git 승인 기능을 켭니다.
+
+전체 환경변수와 장애 대응은 [Operations](docs/operations.md)를 따릅니다.
+
+## Google Calendar 인증
+
+일정 등록, 자연어 일정 조회와 n8n 일정 브리핑은 runtime이 생성한 **같은 Calendar client**를 사용합니다. 기본은 비활성화입니다.
+
+- OAuth: 개인 캘린더의 refresh token과 `GOOGLE_CALENDAR_ID=primary`를 사용
+- 서비스 계정: JSON 키를 저장소 밖에 두고 대상 캘린더를 `client_email`에 공유하며 실제 Calendar ID를 사용
+
+## 검증
 
 ```bash
-MEM0_API_KEY=... pnpm dev
+pnpm validate
 ```
 
-`MEM0_BASE_URL` 기본값은 `https://api.mem0.ai`입니다. self-hosted Mem0 REST endpoint를 사용할 때만 바꿉니다.
+`pnpm validate`는 TypeScript typecheck, Node test runner와 n8n workflow JSON 검증을 실행합니다. GitHub Actions도 Pull Request와 `master` push에서 동일 명령을 외부 Secret 없이 실행합니다.
 
-실제 LLM 응답:
+## 보안 모델
 
-```env
-LLM_PROVIDER=openai
-LLM_LOG_FILE=logs/llm-runtime.log
-OPENAI_API_KEY=...
-OPENAI_MODEL=gpt-5.6
-```
+- Owner·Developer·Viewer RBAC 계약과 Owner 전용 시스템 변경
+- 서버 채널에서는 bot mention 메시지만 처리하고 Owner가 아닌 DM은 무시
+- 기본 read-only Codex CLI sandbox와 명시적인 허용 workspace
+- AI의 파일 변경과 Owner의 commit/push 승인을 분리
+- `.env`, 서비스 계정 키와 API secret을 Git 밖에서 관리
+- MCP를 port/policy 뒤에 두고 Filesystem 접근을 허용 경로로 제한
+- LLM 로그에서 prompt 본문과 API key를 제외
 
-`LLM_PROVIDER=template`는 로컬 wiring 검증용 응답기를 사용한다. Discord에서 실제 모델 답변을 받으려면 `openai` 또는 `codex-cli`로 변경한 뒤 runtime을 재시작한다.
+현재 보장 범위와 운영자가 추가로 통제해야 할 항목은 [Security](docs/security.md)에 명시합니다.
 
-LLM 실행 로그는 provider와 무관하게 `pnpm logs`로 실시간 확인할 수 있다.
+## 저장소 구조
 
-n8n Workflow 동기화:
-
-```bash
-N8N_API_URL=http://localhost:5678 N8N_API_KEY=... pnpm n8n:sync
-```
-
-Workflow JSON의 `{{ENV:NAME}}` 값은 `pnpm n8n:sync` 실행 시 `.env`에서 읽어 n8n payload에 주입한다. n8n 실행 중 `$env` 접근은 사용하지 않는다.
-기존 workflow가 active 상태였으면 sync 후 n8n 스케줄 트리거를 다시 등록하기 위해 자동으로 deactivate/activate를 수행한다.
-Docker로 n8n을 운영할 때 active workflow인데 정시 실행 이력이 생기지 않으면 `docker restart n8n`으로 프로세스를 재시작해 active workflow cron을 다시 로드한다.
-
-Discord slash command 동기화:
-
-```bash
-pnpm discord:commands:sync
-```
-
-`/작업승인`은 Owner 전용 명령이다. 봇이 `workspace-write`로 처리한 요청에서 파일 변경이 생기면, Owner가 이 명령으로 변경된 저장소를 commit 후 push한다. 승인이 성공하거나 commit할 변경사항이 없으면 명령을 실행한 Discord thread를 자동으로 닫는다. `DISCORD_GIT_APPROVAL_WORKSPACE_ROOTS`를 설정하면 해당 root 아래의 git 저장소들을 탐색해 실제로 변경된 저장소만 승인 대상으로 삼는다.
-
-뉴스 브리핑 workflow는 매일 10:00 Asia/Seoul에 실행되며, `HERMES_NEWS_COLLECTION_URL`에서 article 목록을 가져온 뒤 Hermes webhook으로 요약을 위임합니다.
-
-일정 기능은 Google Calendar를 원본으로 사용한다. `GOOGLE_CALENDAR_ENABLED=true`가 필요하며, `/일정` slash command는 모달 입력을 Google Calendar에 직접 저장한다. 자연어 일정 조회와 n8n 일정 브리핑도 Google Calendar의 실제 이벤트를 읽는다. 일정 브리핑 workflow는 매일 10:00에 당일 일정을, 매월 1일 10:00에 해당 월 전체 일정을 Discord로 전송한다.
-
-기존 PostgreSQL `schedule_events` 데이터가 있다면 Google Calendar로 1회 마이그레이션한다.
-
-```bash
-pnpm schedule:migrate:google -- --dry-run
-pnpm schedule:migrate:google
-```
-
-뉴스는 기본적으로 `NEWS_PROVIDERS=google-news-top`을 사용해 Google News Top Stories를 수집합니다. 관심 키워드 검색을 추가하려면 `NEWS_PROVIDERS=google-news-top,google-news`와 `NEWS_QUERY`를 설정합니다. `NEWS_SOURCE_URLS`는 수동 JSON/RSS source를 추가할 때만 사용합니다.
-
-## 구조
-
-- `src/domain`: Role, Memory, Soul, Workflow, MCP 같은 핵심 계약
-- `src/application`: Hermes orchestration, Task Planner, Soul Pipeline, port 정의
-- `src/infrastructure`: OpenAI embedding, Mem0 REST adapter, n8n API client, news source client, PostgreSQL/pgvector SQL
-- `src/interfaces`: Discord, HTTP webhook 같은 외부 인터페이스
-- `db/migrations`: PostgreSQL/pgvector 스키마
+- `src/domain`: Role, Memory, Soul, Workflow, MCP 계약
+- `src/application`: Hermes orchestration, Task Planner, Soul Pipeline과 port
+- `src/infrastructure`: Calendar, Mem0, news, n8n, embedding adapter
+- `src/interfaces`: Discord와 HTTP webhook 경계
+- `src/runtime`: provider wiring, Discord Gateway와 Git 승인
+- `db/migrations`: PostgreSQL·pgvector 스키마
 - `workflows`: n8n JSON export와 운영 문서
-- `memory`: 사람이 관리하는 USER.md/MEMORY.md 원본
-- `docs`: 아키텍처와 운영 가이드
-
-## 원칙
-
-- Hermes는 추론과 의사결정을 담당하고 Workflow를 직접 관리하지 않습니다.
-- n8n은 Scheduler, Trigger, 외부 Workflow 오케스트레이션을 담당합니다.
-- USER.md와 MEMORY.md는 파일을 원본으로 두며 Git으로 변경 이력을 관리합니다.
-- 자동 학습된 기억은 USER.md/MEMORY.md에 직접 쓰지 않고 External Memory에 저장합니다.
-- 모든 외부 연동은 port/adapter 경계를 통해 교체 가능하게 둡니다.
+- `memory`: Owner가 Git으로 관리하는 `USER.md`/`MEMORY.md`
+- `docs`: 아키텍처, 보안과 운영 가이드
 
 ## 문서
 
 - [Architecture](docs/architecture.md)
-- [Memory](docs/memory.md)
+- [Security](docs/security.md)
 - [Operations](docs/operations.md)
+- [Memory](docs/memory.md)
+- [Screenshot guide](docs/screenshots/README.md)

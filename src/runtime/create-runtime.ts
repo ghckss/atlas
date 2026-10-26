@@ -17,6 +17,7 @@ import {
 } from "../infrastructure";
 import type { DiscordInterfaceConfig } from "../interfaces";
 import type { RuntimeConfig } from "./config/runtime-config";
+import { readFileSync } from "node:fs";
 import { GitApprovalService } from "./git";
 import {
   CodexCliSoulRuntime,
@@ -82,13 +83,66 @@ function createCalendarClient(
     return undefined;
   }
 
+  const authentication =
+    config.calendar.googleAuthType === "service-account"
+      ? loadGoogleServiceAccountAuthentication(
+          config.calendar.googleServiceAccountKeyFile ?? ""
+        )
+      : {
+          type: "oauth" as const,
+          clientId: config.calendar.googleClientId ?? "",
+          clientSecret: config.calendar.googleClientSecret ?? "",
+          refreshToken: config.calendar.googleRefreshToken ?? ""
+        };
+
   return new GoogleCalendarEventSink({
-    clientId: config.calendar.googleClientId ?? "",
-    clientSecret: config.calendar.googleClientSecret ?? "",
-    refreshToken: config.calendar.googleRefreshToken ?? "",
+    authentication,
     calendarId: config.calendar.googleCalendarId,
     defaultDurationMinutes: config.calendar.googleDefaultEventDurationMinutes
   });
+}
+
+function loadGoogleServiceAccountAuthentication(keyFile: string): {
+  type: "service-account";
+  clientEmail: string;
+  privateKey: string;
+} {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(readFileSync(keyFile, "utf8"));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Unable to read Google service account key file: ${message}`);
+  }
+
+  if (typeof value !== "object" || value === null) {
+    throw new Error("Google service account key file must contain a JSON object.");
+  }
+
+  const credentials = value as {
+    type?: unknown;
+    client_email?: unknown;
+    private_key?: unknown;
+  };
+
+  if (
+    credentials.type !== "service_account" ||
+    typeof credentials.client_email !== "string" ||
+    !credentials.client_email.trim() ||
+    typeof credentials.private_key !== "string" ||
+    !credentials.private_key.trim()
+  ) {
+    throw new Error(
+      "Google service account key file must include type=service_account, client_email, and private_key."
+    );
+  }
+
+  return {
+    type: "service-account",
+    clientEmail: credentials.client_email,
+    privateKey: credentials.private_key
+  };
 }
 
 function createSoulRuntime(config: RuntimeConfig) {

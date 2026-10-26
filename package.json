@@ -2,7 +2,7 @@
   "name": "ai-assistant-platform",
   "version": "0.1.0",
   "private": true,
-  "description": "Hermes 기반 개인 및 소규모 팀용 AI Assistant Platform",
+  "description": "Atlas: Discord, agent runtime, memory, workflows and external tools for a personal AI assistant",
   "type": "commonjs",
   "packageManager": "pnpm@10.13.1",
   "scripts": {
@@ -16,7 +16,7 @@
     "logs": "node --env-file-if-exists=.env scripts/tail-llm-log.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "pnpm typecheck",
-    "test": "pnpm build && node --test dist/tests/*.test.js",
+    "test": "pnpm build && node --test dist/tests/*.test.js tests/*.test.mjs",
     "validate:workflows": "node scripts/validate-workflows.mjs",
     "validate": "pnpm typecheck && pnpm test && pnpm validate:workflows"
   },

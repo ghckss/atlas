@@ -59,6 +59,7 @@ test("runtime config loads required local MVP settings", () => {
   assert.equal(config.schedule.timezone, "Asia/Seoul");
   assert.equal(config.schedule.briefingDiscordChannelId, "schedule-channel");
   assert.equal(config.calendar.googleEnabled, true);
+  assert.equal(config.calendar.googleAuthType, "oauth");
   assert.equal(config.calendar.googleCalendarId, "primary");
   assert.equal(config.calendar.googleClientId, "google-client");
   assert.equal(config.calendar.googleClientSecret, "google-secret");
@@ -116,6 +117,7 @@ test("runtime config defaults news collection to Google News top stories", () =>
   assert.equal(config.schedule.timezone, "Asia/Seoul");
   assert.equal(config.schedule.briefingDiscordChannelId, "");
   assert.equal(config.calendar.googleEnabled, false);
+  assert.equal(config.calendar.googleAuthType, "oauth");
   assert.equal(config.calendar.googleCalendarId, "primary");
   assert.equal(config.calendar.googleDefaultEventDurationMinutes, 60);
   assert.equal(config.llm.provider, "template");
@@ -138,6 +140,25 @@ test("runtime config supports Codex CLI as an LLM provider", () => {
   });
 
   assert.equal(config.llm.provider, "codex-cli");
+});
+
+test("runtime config supports Google Calendar service account authentication", () => {
+  const config = loadRuntimeConfig({
+    DISCORD_BOT_USER_ID: "bot-1",
+    N8N_WEBHOOK_SECRET: "secret",
+    GOOGLE_CALENDAR_ENABLED: "true",
+    GOOGLE_CALENDAR_AUTH_TYPE: "service-account",
+    GOOGLE_CALENDAR_ID: "owner@example.com",
+    GOOGLE_CALENDAR_SERVICE_ACCOUNT_KEY_FILE: "/secure/calendar-key.json"
+  });
+
+  assert.equal(config.calendar.googleAuthType, "service-account");
+  assert.equal(config.calendar.googleCalendarId, "owner@example.com");
+  assert.equal(
+    config.calendar.googleServiceAccountKeyFile,
+    "/secure/calendar-key.json"
+  );
+  assert.equal(config.calendar.googleClientId, undefined);
 });
 
 test("runtime config rejects unsupported news providers", () => {
@@ -200,6 +221,29 @@ test("runtime config rejects invalid port and missing secrets", () => {
         GOOGLE_CALENDAR_CLIENT_SECRET: "google-secret"
       }),
     /GOOGLE_CALENDAR_REFRESH_TOKEN/
+  );
+  assert.throws(
+    () =>
+      loadRuntimeConfig({
+        DISCORD_BOT_USER_ID: "bot-1",
+        N8N_WEBHOOK_SECRET: "secret",
+        GOOGLE_CALENDAR_ENABLED: "true",
+        GOOGLE_CALENDAR_AUTH_TYPE: "service-account",
+        GOOGLE_CALENDAR_ID: "owner@example.com"
+      }),
+    /GOOGLE_CALENDAR_SERVICE_ACCOUNT_KEY_FILE/
+  );
+  assert.throws(
+    () =>
+      loadRuntimeConfig({
+        DISCORD_BOT_USER_ID: "bot-1",
+        N8N_WEBHOOK_SECRET: "secret",
+        GOOGLE_CALENDAR_ENABLED: "true",
+        GOOGLE_CALENDAR_AUTH_TYPE: "service-account",
+        GOOGLE_CALENDAR_ID: "primary",
+        GOOGLE_CALENDAR_SERVICE_ACCOUNT_KEY_FILE: "/secure/calendar-key.json"
+      }),
+    /GOOGLE_CALENDAR_ID/
   );
   assert.throws(
     () =>

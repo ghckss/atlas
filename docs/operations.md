@@ -42,10 +42,12 @@
 - `SCHEDULE_TIMEZONE`
 - `SCHEDULE_BRIEFING_DISCORD_CHANNEL_ID`
 - `GOOGLE_CALENDAR_ENABLED`
+- `GOOGLE_CALENDAR_AUTH_TYPE`
 - `GOOGLE_CALENDAR_ID`
 - `GOOGLE_CALENDAR_CLIENT_ID`
 - `GOOGLE_CALENDAR_CLIENT_SECRET`
 - `GOOGLE_CALENDAR_REFRESH_TOKEN`
+- `GOOGLE_CALENDAR_SERVICE_ACCOUNT_KEY_FILE`
 - `GOOGLE_CALENDAR_DEFAULT_EVENT_DURATION_MINUTES`
 - `NEWS_PROVIDERS`
 - `NEWS_QUERY`
@@ -171,10 +173,13 @@ Docker로 n8n을 운영할 때 workflow가 active인데 정시 실행 이력이 
 
 ## Google Calendar 운영
 
-Google Calendar 연동은 기본 비활성화 상태이다. 일정 등록, 자연어 일정 조회, 정기 일정 브리핑은 Google Calendar를 원본으로 사용하므로 운영 환경에서는 반드시 활성화해야 한다. 활성화하려면 Google Cloud OAuth Client를 만들고 Calendar API를 활성화한 뒤 `https://www.googleapis.com/auth/calendar.events` scope로 refresh token을 발급받아 설정한다.
+Google Calendar 연동은 기본 비활성화 상태이다. 일정 등록, 자연어 일정 조회, 정기 일정 브리핑은 Google Calendar를 원본으로 사용하므로 운영 환경에서는 반드시 활성화해야 한다. 인증은 OAuth refresh token 또는 서비스 계정을 지원한다.
+
+OAuth를 사용할 때는 Google Cloud OAuth Client를 만들고 Calendar API를 활성화한 뒤 `https://www.googleapis.com/auth/calendar.events` scope로 refresh token을 발급받아 설정한다.
 
 ```env
 GOOGLE_CALENDAR_ENABLED=true
+GOOGLE_CALENDAR_AUTH_TYPE=oauth
 GOOGLE_CALENDAR_ID=primary
 GOOGLE_CALENDAR_CLIENT_ID=...
 GOOGLE_CALENDAR_CLIENT_SECRET=...
@@ -182,11 +187,21 @@ GOOGLE_CALENDAR_REFRESH_TOKEN=...
 GOOGLE_CALENDAR_DEFAULT_EVENT_DURATION_MINUTES=60
 ```
 
+개인 봇처럼 OAuth 테스트 토큰 만료를 피하려면 서비스 계정을 사용할 수 있다. Google Calendar API를 활성화하고 서비스 계정 JSON 키를 만든 다음, 서비스 계정의 `client_email`에 대상 캘린더의 일정 변경 권한을 공유한다. `GOOGLE_CALENDAR_ID`에는 `primary`가 아닌 Google Calendar 설정의 실제 캘린더 ID를 입력한다. JSON 키는 저장소 밖에 보관하고 Git에 커밋하지 않는다.
+
+```env
+GOOGLE_CALENDAR_ENABLED=true
+GOOGLE_CALENDAR_AUTH_TYPE=service-account
+GOOGLE_CALENDAR_ID=owner@example.com
+GOOGLE_CALENDAR_SERVICE_ACCOUNT_KEY_FILE=/absolute/path/google-calendar-service-account.json
+GOOGLE_CALENDAR_DEFAULT_EVENT_DURATION_MINUTES=60
+```
+
 `/일정` 모달에는 종료 시간이 없으므로 Google Calendar event의 종료 시간은 `GOOGLE_CALENDAR_DEFAULT_EVENT_DURATION_MINUTES`로 계산한다. Google Calendar 생성에 실패하면 로컬 DB fallback 없이 요청을 실패 처리하고 Discord 모달 응답에 오류 메시지를 표시한다.
 
-자연어 일정 조회와 n8n 일정 브리핑은 같은 refresh token으로 Google Calendar `events` 목록을 읽는다. PostgreSQL `schedule_events`는 더 이상 런타임 일정 저장소로 사용하지 않는다.
+자연어 일정 조회와 n8n 일정 브리핑은 설정된 OAuth 또는 서비스 계정 인증으로 Google Calendar `events` 목록을 읽는다. PostgreSQL `schedule_events`는 더 이상 런타임 일정 저장소로 사용하지 않는다.
 
-기존 PostgreSQL 일정 데이터가 있으면 아래 명령으로 Google Calendar에 1회 마이그레이션한다. 이미 `external_calendar_event_id`가 있는 row는 건너뛰며, 새로 생성한 Google event id는 기존 row에 기록해 재실행 시 중복 생성을 피한다.
+기존 PostgreSQL 일정 데이터가 있으면 아래 명령으로 Google Calendar에 1회 마이그레이션한다. 이미 `external_calendar_event_id`가 있는 row는 건너뛴다. 아직 연결되지 않은 row는 row id에서 결정적으로 만든 Google event id를 사용하므로 Google 생성 직후 DB 갱신 전에 프로세스가 중단되어도 재실행 시 기존 event를 검증하고 연결한다.
 
 ```bash
 pnpm schedule:migrate:google -- --dry-run
@@ -201,7 +216,7 @@ pnpm validate
 
 검증은 TypeScript typecheck, Node test runner, n8n workflow JSON 검증을 포함한다.
 
-## 로컬 MVP 런타임
+## 최소 로컬 데모
 
 ```bash
 cp .env.example .env
@@ -209,6 +224,10 @@ pnpm dev
 ```
 
 초기 runtime은 HTTP endpoint로 Discord/n8n 경계를 시뮬레이션할 수 있고, `DISCORD_ENABLE_GATEWAY=true`일 때 실제 Discord Gateway adapter도 함께 실행한다.
+
+`.env.example`은 Template Provider, 비활성 Discord Gateway, 비활성 Google Calendar와 로컬 전용 placeholder를 사용한다. 따라서 실제 LLM API key나 외부 계정 없이 `GET /health`와 `POST /discord/message`를 확인할 수 있다.
+
+## 전체 운영 런타임
 
 실제 Discord Gateway를 켜려면 `DISCORD_ENABLE_GATEWAY=true`를 설정한다. Bot token과 bot user id가 필요하며, Discord Developer Portal에서 Message Content Intent를 활성화해야 한다.
 

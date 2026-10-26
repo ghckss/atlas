@@ -45,10 +45,12 @@ export interface RuntimeConfig {
   };
   calendar: {
     googleEnabled: boolean;
+    googleAuthType: "oauth" | "service-account";
     googleCalendarId: string;
     googleClientId?: string;
     googleClientSecret?: string;
     googleRefreshToken?: string;
+    googleServiceAccountKeyFile?: string;
     googleDefaultEventDurationMinutes: number;
   };
   mem0: {
@@ -76,6 +78,21 @@ export function loadRuntimeConfig(
 ): RuntimeConfig {
   const newsSourceUrls = parseCsv(env.NEWS_SOURCE_URLS);
   const codexCliWorkdir = parseOptionalText(env.CODEX_CLI_WORKDIR);
+  const googleCalendarEnabled = parseBoolean(env.GOOGLE_CALENDAR_ENABLED);
+  const googleAuthType = parseGoogleCalendarAuthType(
+    env.GOOGLE_CALENDAR_AUTH_TYPE
+  );
+  const googleCalendarId = parseOptionalText(env.GOOGLE_CALENDAR_ID) ?? "primary";
+
+  if (
+    googleCalendarEnabled &&
+    googleAuthType === "service-account" &&
+    googleCalendarId === "primary"
+  ) {
+    throw new Error(
+      "GOOGLE_CALENDAR_ID must be the shared calendar's actual ID when GOOGLE_CALENDAR_AUTH_TYPE=service-account."
+    );
+  }
 
   return {
     nodeEnv: env.NODE_ENV ?? "development",
@@ -131,22 +148,28 @@ export function loadRuntimeConfig(
         ""
     },
     calendar: {
-      googleEnabled: parseBoolean(env.GOOGLE_CALENDAR_ENABLED),
-      googleCalendarId: parseOptionalText(env.GOOGLE_CALENDAR_ID) ?? "primary",
-      googleClientId: parseGoogleCalendarSecret(
+      googleEnabled: googleCalendarEnabled,
+      googleAuthType,
+      googleCalendarId,
+      googleClientId: parseGoogleCalendarCredential(
         env.GOOGLE_CALENDAR_CLIENT_ID,
         "GOOGLE_CALENDAR_CLIENT_ID",
-        env.GOOGLE_CALENDAR_ENABLED
+        googleCalendarEnabled && googleAuthType === "oauth"
       ),
-      googleClientSecret: parseGoogleCalendarSecret(
+      googleClientSecret: parseGoogleCalendarCredential(
         env.GOOGLE_CALENDAR_CLIENT_SECRET,
         "GOOGLE_CALENDAR_CLIENT_SECRET",
-        env.GOOGLE_CALENDAR_ENABLED
+        googleCalendarEnabled && googleAuthType === "oauth"
       ),
-      googleRefreshToken: parseGoogleCalendarSecret(
+      googleRefreshToken: parseGoogleCalendarCredential(
         env.GOOGLE_CALENDAR_REFRESH_TOKEN,
         "GOOGLE_CALENDAR_REFRESH_TOKEN",
-        env.GOOGLE_CALENDAR_ENABLED
+        googleCalendarEnabled && googleAuthType === "oauth"
+      ),
+      googleServiceAccountKeyFile: parseGoogleCalendarCredential(
+        env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_KEY_FILE,
+        "GOOGLE_CALENDAR_SERVICE_ACCOUNT_KEY_FILE",
+        googleCalendarEnabled && googleAuthType === "service-account"
       ),
       googleDefaultEventDurationMinutes: parsePositiveInteger(
         env.GOOGLE_CALENDAR_DEFAULT_EVENT_DURATION_MINUTES ?? "60",
@@ -253,16 +276,32 @@ function parseOptionalText(value: string | undefined): string | undefined {
   return trimmed || undefined;
 }
 
-function parseGoogleCalendarSecret(
+function parseGoogleCalendarCredential(
   value: string | undefined,
   name: string,
-  enabled: string | undefined
+  required: boolean
 ): string | undefined {
-  if (enabled !== "true") {
+  if (!required) {
     return parseOptionalText(value);
   }
 
   return requireValue(value, name);
+}
+
+function parseGoogleCalendarAuthType(
+  value: string | undefined
+): RuntimeConfig["calendar"]["googleAuthType"] {
+  if (!value || value === "oauth") {
+    return "oauth";
+  }
+
+  if (value === "service-account" || value === "service_account") {
+    return "service-account";
+  }
+
+  throw new Error(
+    "GOOGLE_CALENDAR_AUTH_TYPE must be oauth or service-account."
+  );
 }
 
 function parseLlmProvider(value: string | undefined): RuntimeConfig["llm"]["provider"] {
