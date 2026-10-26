@@ -44,6 +44,11 @@ test("Discord mention flows through Hermes with memory and session context", asy
   }
 
   const chatHistory = new E2EChatHistoryRepository();
+  await chatHistory.appendMessage({
+    sessionId: "session-1",
+    role: "user",
+    content: "이전 질문"
+  });
   const service = new HermesChatService(
     chatHistory,
     new MemoryContextService(
@@ -76,7 +81,8 @@ test("Discord mention flows through Hermes with memory and session context", asy
   assert.match(response.answer, /architect response/);
   assert.match(response.answer, /External Memory/);
   assert.match(response.answer, /Session History/);
-  assert.equal(chatHistory.messages.length, 2);
+  assert.equal(chatHistory.messages.length, 3);
+  assert.doesNotMatch(response.answer, /user: 프로젝트 구조 설명해줘/);
 });
 
 class E2EEmbeddingProvider implements EmbeddingProvider {

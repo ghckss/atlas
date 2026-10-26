@@ -6,6 +6,10 @@ import { loadRuntimeConfig, roleFromRuntimeInput } from "../src";
 test("runtime config loads required local MVP settings", () => {
   const config = loadRuntimeConfig({
     PORT: "3100",
+    HTTP_HOST: "0.0.0.0",
+    HTTP_MAX_BODY_BYTES: "2048",
+    ATLAS_DEMO_HTTP_ENABLED: "true",
+    ATLAS_DEMO_HTTP_SECRET: "demo-secret",
     DISCORD_BOT_USER_ID: "bot-1",
     DISCORD_APPLICATION_ID: "app-1",
     DISCORD_OWNER_USER_IDS: "owner-1, owner-2",
@@ -50,10 +54,15 @@ test("runtime config loads required local MVP settings", () => {
   });
 
   assert.equal(config.port, 3100);
+  assert.equal(config.http.host, "0.0.0.0");
+  assert.equal(config.http.maxBodyBytes, 2048);
+  assert.equal(config.http.enableDemoDiscordEndpoint, true);
+  assert.equal(config.http.demoSecret, "demo-secret");
   assert.equal(config.discord.botUserId, "bot-1");
   assert.deepEqual(config.discord.ownerUserIds, ["owner-1", "owner-2"]);
   assert.equal(config.discord.enableGateway, false);
   assert.equal(config.n8n.webhookSecret, "secret");
+  assert.equal(config.n8n.webhooksEnabled, true);
   assert.equal(config.n8n.apiUrl, "http://localhost:5678");
   assert.equal(config.n8n.apiKey, "n8n-key");
   assert.equal(config.schedule.timezone, "Asia/Seoul");
@@ -110,6 +119,10 @@ test("runtime config defaults news collection to Google News top stories", () =>
   });
 
   assert.deepEqual(config.news.providers, ["google-news-top"]);
+  assert.equal(config.http.host, "127.0.0.1");
+  assert.equal(config.http.maxBodyBytes, 1048576);
+  assert.equal(config.http.enableDemoDiscordEndpoint, false);
+  assert.equal(config.n8n.webhooksEnabled, true);
   assert.equal(config.news.query, "");
   assert.equal(config.news.googleLanguage, "ko");
   assert.equal(config.news.googleCountry, "KR");
@@ -189,6 +202,15 @@ test("runtime config rejects invalid port and missing secrets", () => {
   assert.throws(
     () =>
       loadRuntimeConfig({
+        DISCORD_BOT_USER_ID: "bot-1",
+        N8N_WEBHOOK_SECRET: "secret",
+        ATLAS_DEMO_HTTP_ENABLED: "true"
+      }),
+    /ATLAS_DEMO_HTTP_SECRET/
+  );
+  assert.throws(
+    () =>
+      loadRuntimeConfig({
         PORT: "99999",
         DISCORD_BOT_USER_ID: "bot-1",
         N8N_WEBHOOK_SECRET: "secret"
@@ -198,9 +220,25 @@ test("runtime config rejects invalid port and missing secrets", () => {
   assert.throws(
     () =>
       loadRuntimeConfig({
-        DISCORD_BOT_USER_ID: "bot-1"
+        DISCORD_BOT_USER_ID: "bot-1",
+        N8N_WEBHOOKS_ENABLED: "true"
       }),
     /N8N_WEBHOOK_SECRET/
+  );
+  assert.throws(
+    () =>
+      loadRuntimeConfig({
+        DISCORD_ENABLE_GATEWAY: "true",
+        DISCORD_BOT_USER_ID: "bot-1"
+      }),
+    /DISCORD_BOT_TOKEN/
+  );
+  assert.throws(
+    () =>
+      loadRuntimeConfig({
+        SCHEDULE_TIMEZONE: "UTC"
+      }),
+    /Asia\/Seoul/
   );
   assert.throws(
     () =>
@@ -254,6 +292,15 @@ test("runtime config rejects invalid port and missing secrets", () => {
       }),
     /CODEX_CLI_SANDBOX/
   );
+});
+
+test("runtime config supports a secret-free minimal local runtime", () => {
+  const config = loadRuntimeConfig({});
+
+  assert.equal(config.discord.botUserId, "demo-bot");
+  assert.equal(config.discord.enableGateway, false);
+  assert.equal(config.n8n.webhooksEnabled, false);
+  assert.equal(config.n8n.webhookSecret, undefined);
 });
 
 test("runtime user role input defaults to developer", () => {

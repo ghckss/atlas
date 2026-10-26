@@ -5,6 +5,12 @@ export interface RuntimeConfig {
   logLevel: string;
   port: number;
   databaseUrl: string;
+  http: {
+    host: string;
+    maxBodyBytes: number;
+    enableDemoDiscordEndpoint: boolean;
+    demoSecret?: string;
+  };
   llm: {
     provider: "template" | "openai" | "codex-cli";
     logFilePath?: string;
@@ -35,7 +41,8 @@ export interface RuntimeConfig {
     defaultCommitMessage: string;
   };
   n8n: {
-    webhookSecret: string;
+    webhooksEnabled: boolean;
+    webhookSecret?: string;
     apiUrl?: string;
     apiKey?: string;
   };
@@ -83,6 +90,45 @@ export function loadRuntimeConfig(
     env.GOOGLE_CALENDAR_AUTH_TYPE
   );
   const googleCalendarId = parseOptionalText(env.GOOGLE_CALENDAR_ID) ?? "primary";
+  const enableDemoDiscordEndpoint = parseBoolean(env.ATLAS_DEMO_HTTP_ENABLED);
+  const demoSecret = parseOptionalText(env.ATLAS_DEMO_HTTP_SECRET);
+  const discordGatewayEnabled = parseBoolean(env.DISCORD_ENABLE_GATEWAY);
+  const discordBotUserId = parseOptionalText(env.DISCORD_BOT_USER_ID);
+  const n8nWebhookSecret = parseOptionalText(env.N8N_WEBHOOK_SECRET);
+  const n8nWebhooksEnabled =
+    env.N8N_WEBHOOKS_ENABLED === undefined
+      ? n8nWebhookSecret !== undefined
+      : parseBoolean(env.N8N_WEBHOOKS_ENABLED);
+
+  if (enableDemoDiscordEndpoint && !demoSecret) {
+    throw new Error(
+      "ATLAS_DEMO_HTTP_SECRET is required when ATLAS_DEMO_HTTP_ENABLED=true."
+    );
+  }
+
+  if (discordGatewayEnabled && !discordBotUserId) {
+    throw new Error(
+      "DISCORD_BOT_USER_ID is required when DISCORD_ENABLE_GATEWAY=true."
+    );
+  }
+
+  if (discordGatewayEnabled && !parseOptionalText(env.DISCORD_BOT_TOKEN)) {
+    throw new Error(
+      "DISCORD_BOT_TOKEN is required when DISCORD_ENABLE_GATEWAY=true."
+    );
+  }
+
+  if (n8nWebhooksEnabled && !n8nWebhookSecret) {
+    throw new Error(
+      "N8N_WEBHOOK_SECRET is required when N8N_WEBHOOKS_ENABLED=true."
+    );
+  }
+
+  const scheduleTimezone = env.SCHEDULE_TIMEZONE ?? "Asia/Seoul";
+
+  if (scheduleTimezone !== "Asia/Seoul") {
+    throw new Error("SCHEDULE_TIMEZONE currently supports only Asia/Seoul.");
+  }
 
   if (
     googleCalendarEnabled &&
@@ -100,6 +146,15 @@ export function loadRuntimeConfig(
     port: parsePort(env.PORT ?? "3000"),
     databaseUrl:
       env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/hermes",
+    http: {
+      host: parseOptionalText(env.HTTP_HOST) ?? "127.0.0.1",
+      maxBodyBytes: parsePositiveInteger(
+        env.HTTP_MAX_BODY_BYTES ?? "1048576",
+        "HTTP_MAX_BODY_BYTES"
+      ),
+      enableDemoDiscordEndpoint,
+      demoSecret
+    },
     llm: {
       provider: parseLlmProvider(env.LLM_PROVIDER),
       logFilePath: parseOptionalPath(env.LLM_LOG_FILE, "logs/llm-runtime.log"),
@@ -120,10 +175,10 @@ export function loadRuntimeConfig(
     },
     discord: {
       token: env.DISCORD_BOT_TOKEN,
-      botUserId: requireValue(env.DISCORD_BOT_USER_ID, "DISCORD_BOT_USER_ID"),
+      botUserId: discordBotUserId ?? "demo-bot",
       guildId: env.DISCORD_GUILD_ID,
       ownerUserIds: parseCsv(env.DISCORD_OWNER_USER_IDS),
-      enableGateway: env.DISCORD_ENABLE_GATEWAY === "true"
+      enableGateway: discordGatewayEnabled
     },
     gitApproval: {
       enabled: parseBoolean(env.DISCORD_GIT_APPROVAL_ENABLED),
@@ -136,12 +191,13 @@ export function loadRuntimeConfig(
         "chore: apply Discord-approved changes"
     },
     n8n: {
-      webhookSecret: requireValue(env.N8N_WEBHOOK_SECRET, "N8N_WEBHOOK_SECRET"),
+      webhooksEnabled: n8nWebhooksEnabled,
+      webhookSecret: n8nWebhookSecret,
       apiUrl: env.N8N_API_URL,
       apiKey: env.N8N_API_KEY
     },
     schedule: {
-      timezone: env.SCHEDULE_TIMEZONE ?? "Asia/Seoul",
+      timezone: scheduleTimezone,
       briefingDiscordChannelId:
         env.SCHEDULE_BRIEFING_DISCORD_CHANNEL_ID ??
         env.NEWS_BRIEFING_DISCORD_CHANNEL_ID ??

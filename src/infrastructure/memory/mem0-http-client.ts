@@ -116,38 +116,58 @@ function toMem0Metadata(
 function buildMem0SearchFilters(
   request: Mem0SearchRequest
 ): Record<string, unknown> {
-  const sharedMetadataFilters: Record<string, unknown> = {};
+  const namespaceFilters: Record<string, unknown>[] = [];
 
-  if (request.scope.teamId) {
-    sharedMetadataFilters.team_id = request.scope.teamId;
-  }
-
-  if (request.scope.organizationId) {
-    sharedMetadataFilters.organization_id = request.scope.organizationId;
-  }
-
-  if (request.scope.projectId) {
-    sharedMetadataFilters.project_id = request.scope.projectId;
-  }
-  const namespaceFilters = request.scope.namespaces.map((namespace) => ({
-    metadata: {
-      ...sharedMetadataFilters,
-      namespace
+  for (const namespace of request.scope.namespaces) {
+    switch (namespace) {
+      case "personal":
+        namespaceFilters.push({
+          AND: [
+            { user_id: request.scope.userId },
+            { metadata: { namespace: "personal" } }
+          ]
+        });
+        break;
+      case "team":
+        if (request.scope.teamId) {
+          namespaceFilters.push({
+            metadata: {
+              namespace: "team",
+              team_id: request.scope.teamId
+            }
+          });
+        }
+        break;
+      case "organization":
+        if (request.scope.organizationId) {
+          namespaceFilters.push({
+            metadata: {
+              namespace: "organization",
+              organization_id: request.scope.organizationId
+            }
+          });
+        }
+        break;
+      case "project":
+        if (request.scope.projectId) {
+          namespaceFilters.push({
+            metadata: {
+              namespace: "project",
+              project_id: request.scope.projectId
+            }
+          });
+        }
+        break;
     }
-  }));
+  }
 
-  return {
-    AND: [
-      {
-        user_id: request.scope.userId
-      },
-      namespaceFilters.length === 1
-        ? namespaceFilters[0]
-        : {
-            OR: namespaceFilters
-          }
-    ]
-  };
+  if (namespaceFilters.length === 0) {
+    return { id: "__atlas_no_accessible_memory_namespace__" };
+  }
+
+  return namespaceFilters.length === 1
+    ? namespaceFilters[0]
+    : { OR: namespaceFilters };
 }
 
 function readSearchResults(

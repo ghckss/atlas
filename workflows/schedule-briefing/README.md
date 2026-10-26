@@ -51,6 +51,8 @@ Git에 저장된 JSON export는 `{{ENV:NAME}}` placeholder를 사용한다. 이 
 
 ## 장애 대응
 
+- Hermes 및 Discord HTTP 요청은 일시적 실패 시 최대 3회 재시도한다.
+
 - Hermes webhook이 `401`을 반환하면 `N8N_WEBHOOK_SECRET` 값을 확인한다.
 - Hermes webhook이 `400`을 반환하면 workflow의 `mode`, `date`, `discordGuildId` payload를 확인한다.
 - Discord 전송 `Authorization failed`는 `DISCORD_BOT_TOKEN` 값을 확인한다.

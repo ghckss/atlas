@@ -27,7 +27,7 @@ Discord를 사용자 인터페이스로 삼아 대화, 일정, 뉴스, 기억, �
 | 장기 기억 | 선택적 연동 | Mem0 adapter는 runtime 연결 완료. PostgreSQL·pgvector는 스키마/검색 SQL까지 구현 |
 | GitHub 작업 보조 | 확장 지점 | MCP port와 application service 테스트 완료, 실제 MCP transport adapter는 미포함 |
 | Filesystem 분석 | 확장 지점 | 허용 경로 검증 service 테스트 완료, 실제 MCP transport adapter는 미포함 |
-| Git 승인 흐름 | 구현 완료 | 변경 감지, 기존 dirty worktree 차단, Owner의 별도 commit/push 승인 테스트 |
+| Git 승인 흐름 | 구현 완료 | 기존 dirty worktree 차단, branch·HEAD·diff fingerprint 고정, Owner의 별도 commit/push 승인 테스트 |
 | Task Planner | 구현 완료 | 요청 키워드에 따라 필요한 최소 Soul을 결정하는 규칙 기반 planner |
 | Soul Pipeline | 구현 완료 | 선택된 Soul을 순차 실행하고 이전 결과를 다음 단계에 전달 |
 
@@ -67,6 +67,8 @@ git clone https://github.com/ghckss/atlas.git
 cd atlas
 pnpm install --frozen-lockfile
 cp .env.example .env
+ATLAS_DEMO_HTTP_ENABLED=true \
+ATLAS_DEMO_HTTP_SECRET=local-demo-secret \
 pnpm dev
 ```
 
@@ -81,6 +83,7 @@ Template Provider로 Discord mention 요청을 시뮬레이션합니다.
 ```bash
 curl -X POST http://localhost:3000/discord/message \
   -H 'content-type: application/json' \
+  -H 'x-atlas-demo-secret: local-demo-secret' \
   -d '{
     "id": "demo-message-1",
     "authorId": "demo-user",
@@ -91,7 +94,7 @@ curl -X POST http://localhost:3000/discord/message \
   }'
 ```
 
-기본값은 `LLM_PROVIDER=template`, `DISCORD_ENABLE_GATEWAY=false`, `GOOGLE_CALENDAR_ENABLED=false`, `DISCORD_GIT_APPROVAL_ENABLED=false`입니다. 따라서 이 단계에서는 실제 모델 답변, Discord 접속, 일정, 외부 기억, 파일 변경이나 push를 수행하지 않습니다.
+기본값은 `LLM_PROVIDER=template`, `ATLAS_DEMO_HTTP_ENABLED=false`, `DISCORD_ENABLE_GATEWAY=false`, `N8N_WEBHOOKS_ENABLED=false`, `GOOGLE_CALENDAR_ENABLED=false`, `DISCORD_GIT_APPROVAL_ENABLED=false`입니다. 위 명령은 localhost에 바인딩된 HTTP 데모만 현재 프로세스에서 명시적으로 활성화합니다. 이 단계에서는 실제 모델 답변, Discord 접속, 일정, 외부 기억, 파일 변경이나 push를 수행하지 않습니다.
 
 ## 전체 운영 구성
 

@@ -27,6 +27,9 @@ Discord permission, channel visibility와 Message Content Intent는 운영자가
 - Codex CLI sandbox 기본값은 `read-only`다.
 - 파일 변경이 필요할 때만 `workspace-write`를 사용하고 `CODEX_CLI_WORKDIR`를 허용 project/root로 제한한다.
 - Git 승인 대상은 `DISCORD_GIT_APPROVAL_WORKDIR` 또는 `DISCORD_GIT_APPROVAL_WORKSPACE_ROOTS` 안에서만 탐색한다.
+- 승인 후보를 만들 때 repository의 branch, HEAD, tracked/staged diff와 untracked file hash를 기록한다. 승인 전에 하나라도 달라지면 commit을 차단한다.
+- 새 요청은 기존 승인 후보를 덮어쓰지 않는다. 대기 중 변경이 섞이면 기존 fingerprint 검증에서 차단하고 새 요청으로 변경을 다시 분리한다.
+- `/discord/message` HTTP 시뮬레이터는 기본 비활성화하며, 활성화 시에도 localhost 바인딩과 별도 demo secret을 사용한다. HTTP payload의 role은 신뢰하지 않는다.
 - Filesystem MCP policy는 읽기와 허용 디렉터리 쓰기만 선언한다.
 - GitHub MCP policy는 repository/PR/issue 읽기와 코드 보조 범위만 선언한다.
 

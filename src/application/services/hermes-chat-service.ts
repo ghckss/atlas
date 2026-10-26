@@ -40,6 +40,22 @@ export class HermesChatService {
       throw new Error("User role is not allowed to send conversations.");
     }
 
+    const [memory, recentMessages] = await Promise.all([
+      this.memoryContext.retrieve({
+        identity: {
+          userId: request.user.id,
+          teamId: request.user.teamId,
+          organizationId: request.user.organizationId,
+          projectId: request.projectId
+        },
+        query: request.content,
+        limit: 8
+      }),
+      this.chatHistory
+        .listRecentMessages(request.sessionId, 12)
+        .then((messages) => [...messages])
+    ]);
+
     await this.chatHistory.appendMessage({
       sessionId: request.sessionId,
       role: "user",
@@ -49,21 +65,6 @@ export class HermesChatService {
         projectId: request.projectId
       }
     });
-
-    const memory = await this.memoryContext.retrieve({
-      identity: {
-        userId: request.user.id,
-        teamId: request.user.teamId,
-        organizationId: request.user.organizationId,
-        projectId: request.projectId
-      },
-      query: request.content,
-      limit: 8
-    });
-    const recentMessages = await this.chatHistory.listRecentMessages(
-      request.sessionId,
-      12
-    );
     const plan = this.planner.plan({
       request: request.content
     });

@@ -231,14 +231,8 @@ test("Mem0 HTTP client writes and searches memories through REST API", async () 
     query: "status language",
     filters: {
       AND: [
-        {
-          user_id: "user-1"
-        },
-        {
-          metadata: {
-            namespace: "personal"
-          }
-        }
+        { user_id: "user-1" },
+        { metadata: { namespace: "personal" } }
       ]
     },
     top_k: 5,
@@ -276,25 +270,59 @@ test("Mem0 HTTP client uses OR metadata filters for multiple namespaces", async 
   });
 
   assert.deepEqual(JSON.parse(String(calls[0].body)).filters, {
-    AND: [
+    OR: [
       {
-        user_id: "user-1"
+        AND: [
+          { user_id: "user-1" },
+          { metadata: { namespace: "personal" } }
+        ]
       },
       {
-        OR: [
-          {
-            metadata: {
-              project_id: "project-a",
-              namespace: "personal"
-            }
-          },
-          {
-            metadata: {
-              project_id: "project-a",
-              namespace: "project"
-            }
-          }
-        ]
+        metadata: {
+          namespace: "project",
+          project_id: "project-a"
+        }
+      }
+    ]
+  });
+});
+
+test("Mem0 HTTP client scopes shared namespaces independently", async () => {
+  const calls: RequestInit[] = [];
+  const client = new Mem0HttpClient({
+    apiKey: "mem0-key",
+    baseUrl: "https://mem0.example",
+    fetchImpl: async (_url, init) => {
+      calls.push(init ?? {});
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    }
+  });
+
+  await client.search({
+    scope: {
+      userId: "user-1",
+      teamId: "team-a",
+      organizationId: "org-a",
+      namespaces: ["team", "organization"]
+    },
+    embedding: {
+      provider: "openai",
+      model: "text-embedding-3-small",
+      dimensions: 2,
+      values: [0.1, 0.2]
+    },
+    query: "shared context",
+    limit: 5
+  });
+
+  assert.deepEqual(JSON.parse(String(calls[0].body)).filters, {
+    OR: [
+      { metadata: { namespace: "team", team_id: "team-a" } },
+      {
+        metadata: {
+          namespace: "organization",
+          organization_id: "org-a"
+        }
       }
     ]
   });

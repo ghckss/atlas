@@ -36,7 +36,34 @@ export async function handleRuntimeHttpRequest(
   }
 
   if (request.method === "POST" && request.path === "/discord/message") {
-    return handleRuntimeDiscordMessage(request.body, runtime);
+    if (!config.http.enableDemoDiscordEndpoint) {
+      return {
+        status: 404,
+        body: { error: "not_found" }
+      };
+    }
+
+    if (
+      !config.http.demoSecret ||
+      request.headers["x-atlas-demo-secret"] !== config.http.demoSecret
+    ) {
+      return {
+        status: 401,
+        body: { error: "unauthorized" }
+      };
+    }
+
+    if (typeof request.body !== "object" || request.body === null) {
+      return handleRuntimeDiscordMessage(request.body, runtime);
+    }
+
+    return handleRuntimeDiscordMessage(
+      {
+        ...request.body,
+        userRole: "developer"
+      },
+      runtime
+    );
   }
 
   if (request.method === "GET" && request.path === "/news/articles") {
@@ -58,6 +85,10 @@ export async function handleRuntimeHttpRequest(
   }
 
   if (request.method === "POST" && request.path === "/webhooks/news-briefing") {
+    if (!config.n8n.webhooksEnabled || !config.n8n.webhookSecret) {
+      return { status: 404, body: { error: "not_found" } };
+    }
+
     const handler = createNewsBriefingWebhookHandler(
       runtime.newsBriefing,
       config.n8n.webhookSecret
@@ -70,6 +101,10 @@ export async function handleRuntimeHttpRequest(
   }
 
   if (request.method === "POST" && request.path === "/webhooks/schedule-briefing") {
+    if (!config.n8n.webhooksEnabled || !config.n8n.webhookSecret) {
+      return { status: 404, body: { error: "not_found" } };
+    }
+
     const handler = createScheduleBriefingWebhookHandler(
       runtime.schedule,
       config.n8n.webhookSecret,
@@ -100,7 +135,10 @@ export function startHttpServer(
 ): ReturnType<typeof createServer> {
   const server = createServer(async (request, response) => {
     try {
-      const runtimeRequest = await toRuntimeRequest(request);
+      const runtimeRequest = await toRuntimeRequest(
+        request,
+        config.http.maxBodyBytes
+      );
       const runtimeResponse = await handleRuntimeHttpRequest(
         runtimeRequest,
         runtime,
@@ -110,7 +148,7 @@ export function startHttpServer(
       sendJson(response, runtimeResponse);
     } catch (error) {
       sendJson(response, {
-        status: 500,
+        status: error instanceof HttpRequestError ? error.status : 500,
         body: {
           error: error instanceof Error ? error.message : "unknown_error"
         }
@@ -118,17 +156,26 @@ export function startHttpServer(
     }
   });
 
-  server.listen(config.port);
+  server.listen(config.port, config.http.host);
   return server;
 }
 
 async function toRuntimeRequest(
-  request: IncomingMessage
+  request: IncomingMessage,
+  maxBodyBytes: number
 ): Promise<RuntimeHttpRequest> {
   const chunks: Buffer[] = [];
+  let bodyBytes = 0;
 
   for await (const chunk of request) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bodyBytes += buffer.byteLength;
+
+    if (bodyBytes > maxBodyBytes) {
+      throw new HttpRequestError(413, "request_body_too_large");
+    }
+
+    chunks.push(buffer);
   }
 
   const rawBody = Buffer.concat(chunks).toString("utf8");
@@ -139,6 +186,15 @@ async function toRuntimeRequest(
     headers: normalizeHeaders(request.headers),
     body: parseJsonBody(rawBody)
   };
+}
+
+class HttpRequestError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
 }
 
 function parseJsonBody(rawBody: string): unknown {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -38,6 +39,7 @@ export type GitRepositoryFinder = (
 export interface GitApprovalRepositorySnapshot {
   workdir: string;
   branch?: string;
+  head?: string;
   statusLines: readonly string[];
   reason?: string;
 }
@@ -85,7 +87,10 @@ interface PendingGitApprovalRepository {
   approvable: boolean;
   workdir: string;
   branch?: string;
+  head?: string;
   statusCount: number;
+  expectedStatusLines: readonly string[];
+  changeFingerprint?: string;
   reason?: string;
   committedHash?: string;
 }
@@ -217,7 +222,13 @@ export class GitApprovalService {
             approvable: false,
             workdir: repository.workdir,
             branch: repository.branch,
+            head: repository.head,
             statusCount: repository.statusLines.length,
+            expectedStatusLines: repository.statusLines,
+            changeFingerprint: await this.changeFingerprint(
+              repository.workdir,
+              repository.statusLines
+            ),
             reason: "repository was not tracked before the bot request"
           });
         }
@@ -229,18 +240,35 @@ export class GitApprovalService {
       }
 
       changedRepositories.push({
-        approvable: before.statusLines.length === 0,
+        approvable:
+          before.statusLines.length === 0 &&
+          before.branch === repository.branch &&
+          before.head === repository.head,
         workdir: repository.workdir,
         branch: repository.branch,
+        head: repository.head,
         statusCount: repository.statusLines.length,
+        expectedStatusLines: repository.statusLines,
+        changeFingerprint: await this.changeFingerprint(
+          repository.workdir,
+          repository.statusLines
+        ),
         reason:
-          before.statusLines.length === 0
-            ? undefined
-            : "worktree was already dirty before the bot request"
+          before.statusLines.length > 0
+            ? "worktree was already dirty before the bot request"
+            : before.branch !== repository.branch
+              ? "branch changed during the bot request"
+              : before.head !== repository.head
+                ? "HEAD changed during the bot request"
+                : undefined
       });
     }
 
     if (changedRepositories.length === 0) {
+      return;
+    }
+
+    if (this.pending) {
       return;
     }
 
@@ -289,11 +317,43 @@ export class GitApprovalService {
     }
 
     const currentStatuses = await Promise.all(
-      this.pending.repositories.map(async (repository) => ({
-        repository,
-        statusLines: await this.statusLines(repository.workdir)
-      }))
+      this.pending.repositories.map(async (repository) => {
+        const statusLines = await this.statusLines(repository.workdir);
+        const branch = await this.currentBranch(repository.workdir);
+        const head = await this.currentHead(repository.workdir);
+
+        return {
+          repository,
+          statusLines,
+          branch,
+          head,
+          changeFingerprint: repository.committedHash
+            ? undefined
+            : await this.changeFingerprint(repository.workdir, statusLines)
+        };
+      })
     );
+    const driftedRepositories = currentStatuses.filter(
+      ({ repository, statusLines, branch, head, changeFingerprint }) =>
+        branch !== repository.branch ||
+        (repository.committedHash
+          ? statusLines.length > 0 || !head.startsWith(repository.committedHash)
+          : head !== repository.head ||
+            !sameStatus(statusLines, repository.expectedStatusLines) ||
+            changeFingerprint !== repository.changeFingerprint)
+    );
+
+    if (driftedRepositories.length > 0) {
+      return {
+        status: "blocked",
+        content: [
+          "승인 후보가 생성된 뒤 branch, HEAD 또는 파일 내용이 변경되어 commit을 중단했습니다. 새 작업 요청으로 변경사항을 다시 분리해주세요.",
+          formatRepositorySummary(
+            driftedRepositories.map(({ repository }) => repository)
+          )
+        ].join("\n")
+      };
+    }
     const repositoriesWithChanges = currentStatuses.filter(
       ({ repository, statusLines }) =>
         statusLines.length > 0 || repository.committedHash
@@ -311,8 +371,7 @@ export class GitApprovalService {
       normalizeCommitMessage(input.commitMessage) ?? this.defaultCommitMessage;
     const committedRepositories: PendingGitApprovalRepository[] = [];
 
-    for (const { repository, statusLines } of repositoriesWithChanges) {
-      const branch = await this.currentBranch(repository.workdir);
+    for (const { repository, statusLines, branch } of repositoriesWithChanges) {
       let committedHash = repository.committedHash;
 
       if (!committedHash && statusLines.length > 0) {
@@ -328,6 +387,15 @@ export class GitApprovalService {
         branch,
         committedHash
       });
+
+      this.pending = {
+        ...this.pending,
+        repositories: this.pending.repositories.map((pendingRepository) =>
+          pendingRepository.workdir === repository.workdir
+            ? committedRepositories[committedRepositories.length - 1]
+            : pendingRepository
+        )
+      };
     }
 
     this.pending = {
@@ -379,6 +447,7 @@ export class GitApprovalService {
         repositories.push({
           workdir,
           branch: await this.currentBranch(workdir),
+          head: await this.currentHead(workdir),
           statusLines: await this.statusLines(workdir)
         });
       } catch (error) {
@@ -406,6 +475,41 @@ export class GitApprovalService {
     const result = await this.git(workdir, ["rev-parse", "--abbrev-ref", "HEAD"]);
 
     return result.stdout.trim() || "HEAD";
+  }
+
+  private async currentHead(workdir: string): Promise<string> {
+    const result = await this.git(workdir, ["rev-parse", "HEAD"]);
+
+    return result.stdout.trim();
+  }
+
+  private async changeFingerprint(
+    workdir: string,
+    statusLines: readonly string[]
+  ): Promise<string> {
+    const [unstaged, staged, untracked] = await Promise.all([
+      this.git(workdir, ["diff", "--binary", "HEAD"]),
+      this.git(workdir, ["diff", "--cached", "--binary", "HEAD"]),
+      this.git(workdir, ["ls-files", "--others", "--exclude-standard", "-z"])
+    ]);
+    const untrackedPaths = untracked.stdout.split("\0").filter(Boolean);
+    const untrackedHashes = await Promise.all(
+      untrackedPaths.map(async (path) => ({
+        path,
+        hash: (await this.git(workdir, ["hash-object", "--", path])).stdout.trim()
+      }))
+    );
+
+    return createHash("sha256")
+      .update(
+        JSON.stringify({
+          statusLines,
+          unstaged: unstaged.stdout,
+          staged: staged.stdout,
+          untracked: untrackedHashes
+        })
+      )
+      .digest("hex");
   }
 
   private async git(

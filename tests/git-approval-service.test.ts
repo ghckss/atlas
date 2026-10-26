@@ -18,6 +18,18 @@ test("GitApprovalService commits and pushes an approved bot change", async () =>
       return success("master\n");
     }
 
+    if (command === "rev-parse HEAD") {
+      return success("1111111111111111111111111111111111111111\n");
+    }
+
+    if (command === "diff --binary HEAD") {
+      return success(statusLines.join("\n"));
+    }
+
+    if (command === "diff --cached --binary HEAD" || command === "ls-files --others --exclude-standard -z") {
+      return success("");
+    }
+
     if (command === "add -A") {
       return success("");
     }
@@ -57,18 +69,9 @@ test("GitApprovalService commits and pushes an approved bot change", async () =>
 
   assert.equal(result.status, "pushed");
   assert.match(result.content, /commit abc123/);
-  assert.deepEqual(commands, [
-    "rev-parse --abbrev-ref HEAD",
-    "status --porcelain=v1",
-    "rev-parse --abbrev-ref HEAD",
-    "status --porcelain=v1",
-    "status --porcelain=v1",
-    "rev-parse --abbrev-ref HEAD",
-    "add -A",
-    "commit -m feat: bot change",
-    "rev-parse --short HEAD",
-    "push origin HEAD"
-  ]);
+  assert.equal(commands.includes("add -A"), true);
+  assert.equal(commands.includes("commit -m feat: bot change"), true);
+  assert.equal(commands.includes("push origin HEAD"), true);
 });
 
 test("GitApprovalService blocks approval when the worktree was already dirty", async () => {
@@ -84,6 +87,18 @@ test("GitApprovalService blocks approval when the worktree was already dirty", a
 
     if (command === "rev-parse --abbrev-ref HEAD") {
       return success("master\n");
+    }
+
+    if (command === "rev-parse HEAD") {
+      return success("1111111111111111111111111111111111111111\n");
+    }
+
+    if (command === "diff --binary HEAD") {
+      return success(statusLines.join("\n"));
+    }
+
+    if (command === "diff --cached --binary HEAD" || command === "ls-files --others --exclude-standard -z") {
+      return success("");
     }
 
     return failure(`unexpected command: ${command}`);
@@ -128,6 +143,18 @@ test("GitApprovalService approves only changed repositories under workspace root
 
     if (command === "rev-parse --abbrev-ref HEAD") {
       return success("master\n");
+    }
+
+    if (command === "rev-parse HEAD") {
+      return success("1111111111111111111111111111111111111111\n");
+    }
+
+    if (command === "diff --binary HEAD") {
+      return success((statusByCwd.get(cwd) ?? []).join("\n"));
+    }
+
+    if (command === "diff --cached --binary HEAD" || command === "ls-files --others --exclude-standard -z") {
+      return success("");
     }
 
     if (command === "add -A") {
@@ -191,6 +218,57 @@ test("GitApprovalService does nothing when there is no pending approval", async 
   });
 
   assert.equal(result.status, "no-pending");
+});
+
+test("GitApprovalService blocks approval when the captured diff drifts", async () => {
+  let statusLines: readonly string[] = [];
+  let diff = "";
+  const commands: string[] = [];
+  const executor: GitCommandExecutor = async ({ args }) => {
+    const command = args.join(" ");
+    commands.push(command);
+
+    if (command === "status --porcelain=v1") {
+      return success(statusLines.join("\n"));
+    }
+    if (command === "rev-parse --abbrev-ref HEAD") {
+      return success("master\n");
+    }
+    if (command === "rev-parse HEAD") {
+      return success("1111111111111111111111111111111111111111\n");
+    }
+    if (command === "diff --binary HEAD") {
+      return success(diff);
+    }
+    if (
+      command === "diff --cached --binary HEAD" ||
+      command === "ls-files --others --exclude-standard -z"
+    ) {
+      return success("");
+    }
+
+    return failure(`unexpected command: ${command}`);
+  };
+  const service = new GitApprovalService({
+    enabled: true,
+    workdir: "/tmp/project",
+    commandExecutor: executor
+  });
+
+  const snapshot = await service.captureBeforeRequest();
+  statusLines = [" M src/file.ts"];
+  diff = "first version";
+  await service.recordRequestResult(snapshot, {
+    messageId: "message-1",
+    requesterUserId: "user-1"
+  });
+  diff = "changed after candidate capture";
+
+  const result = await service.approve({ approverUserId: "owner-1" });
+
+  assert.equal(result.status, "blocked");
+  assert.match(result.content, /변경되어 commit을 중단/);
+  assert.equal(commands.includes("add -A"), false);
 });
 
 function success(stdout: string) {

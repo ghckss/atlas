@@ -14,7 +14,9 @@ const config = loadRuntimeConfig({
   PORT: "3000",
   DISCORD_BOT_USER_ID: "bot-1",
   DISCORD_OWNER_USER_IDS: "owner-1",
-  N8N_WEBHOOK_SECRET: "secret"
+  N8N_WEBHOOK_SECRET: "secret",
+  ATLAS_DEMO_HTTP_ENABLED: "true",
+  ATLAS_DEMO_HTTP_SECRET: "demo-secret"
 });
 
 test("local runtime health endpoint reports readiness", async () => {
@@ -43,7 +45,7 @@ test("local runtime handles Discord mention through Hermes", async () => {
     {
       method: "POST",
       path: "/discord/message",
-      headers: {},
+      headers: { "x-atlas-demo-secret": "demo-secret" },
       body: {
         id: "message-1",
         authorId: "user-1",
@@ -67,7 +69,7 @@ test("local runtime ignores non-mentioned Discord messages", async () => {
     {
       method: "POST",
       path: "/discord/message",
-      headers: {},
+      headers: { "x-atlas-demo-secret": "demo-secret" },
       body: {
         id: "message-1",
         authorId: "user-1",
@@ -87,6 +89,103 @@ test("local runtime ignores non-mentioned Discord messages", async () => {
       reason: "missing-bot-mention"
     }
   });
+});
+
+test("local runtime disables the demo Discord endpoint by default", async () => {
+  const disabledConfig = loadRuntimeConfig({
+    DISCORD_BOT_USER_ID: "bot-1",
+    N8N_WEBHOOK_SECRET: "secret"
+  });
+  const response = await handleRuntimeHttpRequest(
+    {
+      method: "POST",
+      path: "/discord/message",
+      headers: {},
+      body: {}
+    },
+    createLocalRuntime(disabledConfig),
+    disabledConfig
+  );
+
+  assert.equal(response.status, 404);
+});
+
+test("local runtime requires a secret for the demo Discord endpoint", async () => {
+  const response = await handleRuntimeHttpRequest(
+    {
+      method: "POST",
+      path: "/discord/message",
+      headers: {},
+      body: {}
+    },
+    createLocalRuntime(config),
+    config
+  );
+
+  assert.equal(response.status, 401);
+});
+
+test("HTTP demo does not trust a caller-provided owner role", async () => {
+  let observedRole: string | undefined;
+  const runtime = {
+    discord: {
+      botUserId: "bot-1",
+      ownerUserIds: ["owner-1"]
+    },
+    scheduleTimezone: "Asia/Seoul",
+    schedule: {
+      async buildBriefing() {
+        throw new Error("schedule should not handle this request");
+      }
+    },
+    chat: {
+      async respond(input: { user: { role: string } }) {
+        observedRole = input.user.role;
+        return {
+          answer: "ok",
+          memoryCount: 0,
+          pipeline: { steps: [] }
+        };
+      }
+    }
+  } as unknown as LocalRuntime;
+
+  const response = await handleRuntimeHttpRequest(
+    {
+      method: "POST",
+      path: "/discord/message",
+      headers: { "x-atlas-demo-secret": "demo-secret" },
+      body: {
+        id: "message-1",
+        authorId: "owner-1",
+        channelId: "channel-1",
+        content: "<@bot-1> 설정을 변경해줘",
+        mentionedUserIds: ["bot-1"],
+        userRole: "owner"
+      }
+    },
+    runtime,
+    config
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(observedRole, "developer");
+});
+
+test("local runtime hides disabled n8n webhook routes", async () => {
+  const disabledConfig = loadRuntimeConfig({});
+  const response = await handleRuntimeHttpRequest(
+    {
+      method: "POST",
+      path: "/webhooks/news-briefing",
+      headers: {},
+      body: {}
+    },
+    createLocalRuntime(disabledConfig),
+    disabledConfig
+  );
+
+  assert.equal(response.status, 404);
 });
 
 test("runtime passes Discord thread context to chat responses", async () => {
@@ -287,6 +386,8 @@ function configToEnv(): Record<string, string> {
     PORT: "3000",
     DISCORD_BOT_USER_ID: "bot-1",
     DISCORD_OWNER_USER_IDS: "owner-1",
-    N8N_WEBHOOK_SECRET: "secret"
+    N8N_WEBHOOK_SECRET: "secret",
+    ATLAS_DEMO_HTTP_ENABLED: "true",
+    ATLAS_DEMO_HTTP_SECRET: "demo-secret"
   };
 }

@@ -390,6 +390,8 @@ test("news briefing workflow sends Discord messages without n8n credentials", ()
   assert.match(prepareDiscord.parameters.jsCode, /threadMessages/);
   assert.match(prepareDiscord.parameters.jsCode, /flags: 4/);
   assert.equal(sendDiscord.type, "n8n-nodes-base.httpRequest");
+  assert.equal(sendDiscord.retryOnFail, true);
+  assert.equal(sendDiscord.maxTries, 3);
   assert.equal(
     sendDiscord.parameters.url,
     "https://discord.com/api/v10/channels/{{ENV:NEWS_BRIEFING_DISCORD_CHANNEL_ID}}/messages"
@@ -550,6 +552,8 @@ test("schedule briefing workflow declares automation and Discord delivery", () =
   ]);
   assert.match(prepareRequests.parameters.jsCode, /mode: 'daily'/);
   assert.match(prepareRequests.parameters.jsCode, /mode: 'monthly'/);
+  assert.equal(sendDiscord.retryOnFail, true);
+  assert.equal(sendDiscord.maxTries, 3);
   assert.doesNotMatch(prepareRequests.parameters.jsCode, /\$env/);
   assert.equal(
     requestBriefing.parameters.url,

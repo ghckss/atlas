@@ -14,11 +14,13 @@ async function main(): Promise<void> {
   const config = loadRuntimeConfig(process.env);
   const runtime = createLocalRuntime(config);
   const server = startHttpServer(runtime, config);
-  const discordClient = await startDiscordGateway(runtime, config);
 
   server.on("listening", () => {
-    console.log(`Hermes local MVP runtime listening on port ${config.port}`);
+    console.log(
+      `Atlas runtime listening on http://${config.http.host}:${config.port}`
+    );
   });
+  const discordClient = await startDiscordGateway(runtime, config);
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {

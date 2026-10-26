@@ -3,6 +3,10 @@
 ## 환경변수
 
 - `PORT`
+- `HTTP_HOST`
+- `HTTP_MAX_BODY_BYTES`
+- `ATLAS_DEMO_HTTP_ENABLED`
+- `ATLAS_DEMO_HTTP_SECRET`
 - `DATABASE_URL`
 - `DISCORD_BOT_TOKEN`
 - `DISCORD_BOT_USER_ID`
@@ -35,6 +39,7 @@
 - `MEM0_BASE_URL`
 - `N8N_API_URL`
 - `N8N_API_KEY`
+- `N8N_WEBHOOKS_ENABLED`
 - `N8N_WEBHOOK_SECRET`
 - `HERMES_NEWS_COLLECTION_URL`
 - `HERMES_NEWS_BRIEFING_WEBHOOK_URL`
@@ -148,6 +153,8 @@ Codex CLI runtime 로그도 같은 `LLM_LOG_FILE`에 기록된다. 로그 확인
 
 Workflow의 기본 관리 단위는 JSON export와 Markdown 문서이다. JSON 파일은 Git으로 버전 관리하고, 같은 폴더의 README에 목적, 트리거, 입력, 출력, 환경변수, 장애 대응을 기록한다.
 
+Atlas runtime에서 webhook을 받으려면 `N8N_WEBHOOKS_ENABLED=true`와 충분히 긴 `N8N_WEBHOOK_SECRET`을 함께 설정한다. 비활성 상태에서는 briefing webhook 경로가 `404`를 반환한다.
+
 뉴스 브리핑 흐름:
 
 1. Scheduler가 매일 10:00 Asia/Seoul에 실행
@@ -167,7 +174,7 @@ pnpm n8n:sync
 
 Docker로 n8n을 운영할 때 workflow가 active인데 정시 실행 이력이 생성되지 않으면 n8n 프로세스의 cron 등록 상태가 DB의 active 상태와 어긋난 것이다. 이때는 `docker logs --timestamps n8n`에서 `Start Active Workflows`와 `Activated workflow` 로그를 확인하고, 필요하면 `docker restart n8n`으로 active workflow cron을 다시 로드한다.
 
-뉴스 브리핑의 `Send Discord` 노드는 n8n Discord credential을 사용하지 않는다. `DISCORD_BOT_TOKEN`과 `NEWS_BRIEFING_DISCORD_CHANNEL_ID`는 sync 시점에 workflow payload로 주입되며 Discord REST API 호출에 사용된다. `Prepare Discord Message` 노드는 빈 메시지를 걸러내고 Discord 2000자 제한을 재확인하며, `Send Discord`는 raw JSON body로 `{ content, flags, allowed_mentions }`를 전송한다. `flags=4`는 링크 embed preview를 억제한다. 추가 메시지가 있으면 `Create Discord Thread`가 첫 메시지 아래 thread를 만들고 `Send Thread Message`가 나머지를 전송한다.
+뉴스 브리핑의 `Send Discord` 노드는 n8n Discord credential을 사용하지 않는다. `DISCORD_BOT_TOKEN`과 `NEWS_BRIEFING_DISCORD_CHANNEL_ID`는 sync 시점에 workflow payload로 주입되며 Discord REST API 호출에 사용된다. `Prepare Discord Message` 노드는 빈 메시지를 걸러내고 Discord 2000자 제한을 재확인하며, `Send Discord`는 raw JSON body로 `{ content, flags, allowed_mentions }`를 전송한다. `flags=4`는 링크 embed preview를 억제한다. 추가 메시지가 있으면 `Create Discord Thread`가 첫 메시지 아래 thread를 만들고 `Send Thread Message`가 나머지를 전송한다. 외부 HTTP 및 Discord 전송 노드는 실패 시 최대 3회 재시도한다.
 
 일정 브리핑 workflow는 매일 10:00 Asia/Seoul에 `HERMES_SCHEDULE_BRIEFING_WEBHOOK_URL`을 호출한다. 매월 1일에는 월간 일정 요청도 함께 생성한다. Discord 전송에 필요한 `SCHEDULE_BRIEFING_DISCORD_CHANNEL_ID`와 `DISCORD_BOT_TOKEN`도 sync 시점에 workflow payload로 주입된다. 일정 전용 env가 없으면 sync 스크립트는 `HERMES_NEWS_BRIEFING_WEBHOOK_URL`의 `/webhooks/news-briefing` 경로를 `/webhooks/schedule-briefing`으로 바꾸고, `NEWS_BRIEFING_DISCORD_CHANNEL_ID`를 일정 채널 fallback으로 사용한다.
 
@@ -220,12 +227,14 @@ pnpm validate
 
 ```bash
 cp .env.example .env
+ATLAS_DEMO_HTTP_ENABLED=true \
+ATLAS_DEMO_HTTP_SECRET=local-demo-secret \
 pnpm dev
 ```
 
-초기 runtime은 HTTP endpoint로 Discord/n8n 경계를 시뮬레이션할 수 있고, `DISCORD_ENABLE_GATEWAY=true`일 때 실제 Discord Gateway adapter도 함께 실행한다.
+초기 runtime은 `127.0.0.1`에만 바인딩된다. `ATLAS_DEMO_HTTP_ENABLED=true`와 `ATLAS_DEMO_HTTP_SECRET`을 함께 설정한 경우에만 `/discord/message`로 Discord 입력을 시뮬레이션할 수 있다. 요청에는 동일한 값을 `x-atlas-demo-secret` header로 전달한다. `DISCORD_ENABLE_GATEWAY=true`일 때 실제 Discord Gateway adapter도 함께 실행한다.
 
-`.env.example`은 Template Provider, 비활성 Discord Gateway, 비활성 Google Calendar와 로컬 전용 placeholder를 사용한다. 따라서 실제 LLM API key나 외부 계정 없이 `GET /health`와 `POST /discord/message`를 확인할 수 있다.
+`.env.example`은 Template Provider와 비활성 HTTP 데모, Discord Gateway, n8n webhook, Google Calendar를 사용한다. 따라서 실제 LLM API key나 외부 계정 없이 `GET /health`를 확인할 수 있고, 위처럼 HTTP 데모만 명시적으로 활성화해 `POST /discord/message`를 확인할 수 있다.
 
 ## 전체 운영 런타임
 

@@ -368,6 +368,11 @@ test("CodexCliSoulRuntime allows workspace edits but defers git operations", asy
 test("HermesChatService records conversation and returns pipeline output", async () => {
   const record = makeMemoryRecord("Prefers Korean responses.");
   const chatHistory = new FakeChatHistoryRepository();
+  await chatHistory.appendMessage({
+    sessionId: "session-1",
+    role: "user",
+    content: "이전 대화"
+  });
   const service = new HermesChatService(
     chatHistory,
     new MemoryContextService(
@@ -406,9 +411,10 @@ test("HermesChatService records conversation and returns pipeline output", async
   assert.match(response.answer, /\[Session History\]/);
   assert.deepEqual(
     chatHistory.messages.map((message) => message.role),
-    ["user", "assistant"]
+    ["user", "user", "assistant"]
   );
-  assert.equal(chatHistory.messages[0].content, "뉴스 요약");
+  assert.equal(chatHistory.messages[1].content, "뉴스 요약");
+  assert.doesNotMatch(response.answer, /user: 뉴스 요약/);
 });
 
 test("ScheduleService creates schedule events directly in Google Calendar", async () => {
