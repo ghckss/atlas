@@ -313,7 +313,7 @@ test("CodexCliSoulRuntime logs execution failures", async (t) => {
     commandExecutor: async () => ({
       exitCode: 1,
       stdout: "",
-      stderr: "not logged in"
+      stderr: `${"startup warning\n".repeat(100)}ERROR: not logged in`
     })
   });
 
@@ -334,6 +334,7 @@ test("CodexCliSoulRuntime logs execution failures", async (t) => {
   assert.equal(events[1].provider, "codex-cli");
   assert.equal(events[1].exitCode, 1);
   assert.match(events[1].errorMessage, /not logged in/);
+  assert.doesNotMatch(events[1].errorMessage, /startup warning/);
 });
 
 test("CodexCliSoulRuntime allows workspace edits but defers git operations", async (t) => {

@@ -75,13 +75,13 @@ pnpm dev
 다른 터미널에서 health endpoint를 확인합니다.
 
 ```bash
-curl http://localhost:3000/health
+curl http://localhost:3100/health
 ```
 
 Template Provider로 Discord mention 요청을 시뮬레이션합니다.
 
 ```bash
-curl -X POST http://localhost:3000/discord/message \
+curl -X POST http://localhost:3100/discord/message \
   -H 'content-type: application/json' \
   -H 'x-atlas-demo-secret: local-demo-secret' \
   -d '{

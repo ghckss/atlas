@@ -362,7 +362,9 @@ function formatCodexCliFailureMessage(
   }
 
   const detail = result.stderr.trim() || result.stdout.trim();
-  const suffix = detail ? `: ${detail.slice(0, 500)}` : "";
+  const errorLines = detail.split("\n").filter((line) => /^(ERROR|error):/.test(line));
+  const reason = errorLines.length > 0 ? errorLines.join("\n") : detail;
+  const suffix = reason ? `: ${reason.slice(-1500)}` : "";
 
   return `Codex CLI request failed with exit code ${result.exitCode}${suffix}`;
 }

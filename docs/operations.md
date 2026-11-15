@@ -8,6 +8,7 @@
 - `ATLAS_DEMO_HTTP_ENABLED`
 - `ATLAS_DEMO_HTTP_SECRET`
 - `DATABASE_URL`
+- `POSTGRES_PORT`
 - `DISCORD_BOT_TOKEN`
 - `DISCORD_BOT_USER_ID`
 - `DISCORD_APPLICATION_ID`
@@ -63,7 +64,54 @@
 - `NEWS_COLLECTION_TIMEOUT_MS`
 - `NEWS_BRIEFING_DISCORD_CHANNEL_ID`
 
-## Discord 운영
+## macOS 상시 실행
+
+다른 프로젝트와 포트가 겹치지 않도록 `.env`의 `PORT=3100`,
+`POSTGRES_PORT=55432`, `DATABASE_URL=postgres://postgres:postgres@localhost:55432/hermes`를 사용한다.
+Docker의 n8n에서 접근하는 세 `HERMES_*_URL`도 `http://host.docker.internal:3100`을 가리켜야 한다.
+Hermes는 `HTTP_HOST=127.0.0.1`로 로컬에만 바인딩한다. Docker Desktop의
+n8n에서 `host.docker.internal:3100/health`가 응답하는지도 확인한다.
+
+```bash
+docker compose up -d postgres
+pnpm db:migrate
+pnpm service:install
+pnpm n8n:sync
+```
+
+`service:install`은 현재 Node 실행 경로와 PATH를 사용하는 macOS LaunchAgent를 등록한다.
+로그인 시 자동 시작하며 프로세스가 종료되면 15초 간격으로 재시작한다. `.env`는 실행할 때
+읽으므로 plist에 토큰을 복사하지 않는다. Node 설치 경로를 변경하면 다시 설치한다.
+운영 로그는 `logs/runtime.log`, LLM 호출 로그는 기존 `pnpm logs`로 확인한다.
+
+```bash
+pnpm service:status
+pnpm service:restart
+pnpm service:stop
+tail -f logs/runtime.log
+```
+
+`service:stop`은 현재 로그인 세션의 서비스를 중지한다. 다음 로그인에는 다시 시작한다.
+일반 `pnpm start`와 LaunchAgent를 동시에 실행하지 않는다. 이 구성은 사용자가 로그인하고
+Mac과 Docker가 실행 중이어야 한다. 절전 중에는 정시 발송이 지연될 수 있다.
+포트나 토큰을 바꿨다면 `pnpm service:restart`와 `pnpm n8n:sync`를 모두 실행한다.
+Codex 전역 모델 설정이 변경돼도 봇에 영향을 주지 않게 `CODEX_CLI_MODEL`에
+해당 계정에서 실제 실행을 확인한 모델을 명시한다.
+
+### 2026-11-15 복구 기록
+
+Hermes 프로세스가 중단된 동안 다른 프로젝트가 3000과 5432 포트를 사용했고,
+n8n은 기존 3000 주소로 호출하다 뉴스·일정 노드에서 404로 실패했다.
+Hermes DB는 9월 1일 종료된 이후 재시작 정책이 없어 중단돼 있었다.
+Codex는 전역 모델을 상속했으며 재현 검사에서 `model_not_found`로 실패했다.
+
+기존 DB 볼륨을 유지한 채 55432로 복구하고 Hermes를 3100의 로컬 주소로 옮겼다.
+LaunchAgent를 설치하고 n8n 두 workflow의 URL과 활성 스케줄을 갱신했다.
+봇의 `CODEX_CLI_MODEL`은 실제 응답을 확인한 `gpt-5.6-sol`로 고정했다.
+Docker 내부에서 뉴스 수집·LLM 요약·Calendar 조회, Mem0 검색, Discord 로그인과
+채널 접근, 프로세스 종료 후 자동 재시작을 확인했다. 테스트에서 Discord 메시지를 발송하지 않았다.
+
+## Discord 운영 규칙
 
 - 봇이 접근 가능한 서버 내 모든 채널에서 bot mention이 있는 메시지만 chat으로 처리한다.
 - bot mention이 없는 일반 채널 메시지는 무시한다.
@@ -273,7 +321,7 @@ Mem0 검색은 현재 사용자와 project/team/organization scope에 해당하�
 
 ```bash
 docker compose up -d postgres
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/hermes pnpm db:migrate
+pnpm db:migrate
 ```
 
 `db:migrate`는 `schema_migrations` 테이블로 적용된 SQL 파일을 추적한다. 기존 DB에 `app_users` 또는 legacy `schedule_events`가 이미 있으면 해당 baseline migration은 적용된 것으로 자동 표시한다.
