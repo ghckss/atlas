@@ -194,12 +194,19 @@ async function handleGatewayMessage(
   config: RuntimeConfig,
   logger: DiscordGatewayLogger
 ): Promise<void> {
-  const mentionedUserIds = message.mentions.users.map((user) => user.id);
+  const content = normalizeDiscordBotRoleMentions(message, config.discord.botUserId);
+  const mentionedUserIds = [
+    ...new Set([
+      ...message.mentions.users.map((user) => user.id),
+      ...extractRawMentionedUserIds(content)
+    ])
+  ];
   const rawMentionedUserIds = extractRawMentionedUserIds(message.content);
   const tracksRequestStatus = shouldTrackMentionRequestStatus(
     message,
     config,
-    mentionedUserIds
+    mentionedUserIds,
+    content
   );
   logger.info(
     [
@@ -212,6 +219,7 @@ async function handleGatewayMessage(
       `contentLength=${message.content.length}`,
       `mentionedUsers=${mentionedUserIds.length}`,
       `rawMentionedUsers=${rawMentionedUserIds.join(",") || "none"}`,
+      `normalizedBotRoleMention=${content !== message.content}`,
       `mentionsConfiguredBot=${mentionedUserIds.includes(config.discord.botUserId)}`,
       `rawMentionsConfiguredBot=${rawMentionedUserIds.includes(config.discord.botUserId)}`
     ].join(" ")
@@ -238,7 +246,7 @@ async function handleGatewayMessage(
         authorId: message.author.id,
         channelId: message.channelId,
         guildId: message.guildId ?? undefined,
-        content: message.content,
+        content,
         isBot: message.author.bot,
         isDirectMessage: message.guildId === null,
         mentionedUserIds,
@@ -351,14 +359,15 @@ async function handleGatewayMessageResult(
 function shouldTrackMentionRequestStatus(
   message: Message,
   config: RuntimeConfig,
-  mentionedUserIds: readonly string[]
+  mentionedUserIds: readonly string[],
+  content: string
 ): boolean {
   const route = routeDiscordMessage(
     {
       id: message.id,
       authorId: message.author.id,
       channelId: message.channelId,
-      content: message.content,
+      content,
       isBot: message.author.bot,
       isDirectMessage: message.guildId === null,
       mentionedUserIds
@@ -408,6 +417,24 @@ async function recordGitApprovalCandidate(
 
 function extractRawMentionedUserIds(content: string): readonly string[] {
   return [...content.matchAll(/<@!?(\d+)>/g)].map((match) => match[1]);
+}
+
+export function normalizeDiscordBotRoleMentions(
+  message: Pick<Message, "content" | "mentions">,
+  botUserId: string
+): string {
+  let content = message.content;
+
+  for (const role of message.mentions.roles.values()) {
+    if (role.managed && role.tags?.botId === botUserId) {
+      content = content.replace(
+        new RegExp(`<@&${escapeRegExp(role.id)}>`, "g"),
+        `<@${botUserId}>`
+      );
+    }
+  }
+
+  return content;
 }
 
 interface DiscordThreadHistoryTarget {
@@ -665,7 +692,7 @@ function isThreadArchiveTarget(
 
 export function formatDiscordThreadName(content: string): string {
   const normalized = content
-    .replace(/<@!?\d+>/g, "")
+    .replace(/<@(?:!|&)?\d+>/g, "")
     .replace(/\s+/g, " ")
     .trim();
   const base = normalized || "Hermes 대화";
@@ -787,7 +814,7 @@ async function showScheduleModal(
   await interaction.showModal(modal);
 }
 
-async function handleGatewayModalSubmit(
+export async function handleGatewayModalSubmit(
   interaction: ModalSubmitInteraction,
   runtime: LocalRuntime,
   config: RuntimeConfig
@@ -795,6 +822,8 @@ async function handleGatewayModalSubmit(
   if (interaction.customId !== "schedule:add") {
     return;
   }
+
+  await interaction.deferReply({ ephemeral: true });
 
   try {
     const channelId = interaction.channelId;
@@ -816,9 +845,9 @@ async function handleGatewayModalSubmit(
     const event = result.event;
     const local = formatLocalDateTime(event.startsAt, event.timezone);
 
-    await interaction.reply({
-      ephemeral: true,
-      content: [
+    await replyEphemeral(
+      interaction,
+      [
         "일정을 추가했습니다.",
         "",
         `제목: ${event.title}`,
@@ -829,13 +858,15 @@ async function handleGatewayModalSubmit(
           : "Google Calendar: 저장됨"
       ]
         .filter(Boolean)
-        .join("\n")
-    });
+        .join("\n"),
+      true
+    );
   } catch (error) {
-    await interaction.reply({
-      ephemeral: true,
-      content: error instanceof Error ? error.message : "일정 저장에 실패했습니다."
-    });
+    await replyEphemeral(
+      interaction,
+      error instanceof Error ? error.message : "일정 저장에 실패했습니다.",
+      true
+    );
   }
 }
 
@@ -864,7 +895,7 @@ function roleForInteraction(
 }
 
 export async function replyEphemeral(
-  interaction: ChatInputCommandInteraction,
+  interaction: ChatInputCommandInteraction | ModalSubmitInteraction,
   content: string,
   ephemeral: boolean
 ): Promise<void> {

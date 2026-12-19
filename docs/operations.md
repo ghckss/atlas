@@ -111,13 +111,35 @@ LaunchAgent를 설치하고 n8n 두 workflow의 URL과 활성 스케줄을 갱�
 Docker 내부에서 뉴스 수집·LLM 요약·Calendar 조회, Mem0 검색, Discord 로그인과
 채널 접근, 프로세스 종료 후 자동 재시작을 확인했다. 테스트에서 Discord 메시지를 발송하지 않았다.
 
+### 2026-12-19 점검 및 수정
+
+서버와 DB는 실행 중이었다. 최근 요청은 Atlas 봇 전용 역할 멘션이었으며,
+사용자 멘션만 처리하던 Gateway에서 `missing-bot-mention`으로 무시됐다.
+이제 Discord가 관리하고 `tags.botId`가 Atlas 본인인 역할만 사용자 멘션으로 정규화한다.
+다른 봇의 역할이나 일반 역할은 요청을 실행하지 않는다.
+
+일정 모달의 `Unknown interaction` 오류는 Calendar 요청 전에 응답을 예약하지 않아 발생했다.
+모달 제출은 즉시 `deferReply`하고 Calendar 작업이 끝나면 예약한 응답을 수정한다.
+서버 로그에는 시각을 기록하며 Discord 오류의 요청 URL이나 토큰 속성 전체를 출력하지 않는다.
+
+기존 `gpt-5.6-sol`은 이 계정에서 `model_not_in_accessible_catalog`로 실패했다.
+[공식 모델 교체 안내](https://learn.chatgpt.com/docs/models?surface=cli)에 따라 계정 접근을 확인하고,
+실제 응답을 검증한 `gpt-6-luna`와 이미 설치된 ChatGPT 앱의 Codex CLI를 `.env`에 지정했다.
+`CODEX_CLI_COMMAND`를 지정했으면 PATH의 `codex`와 버전이 다를 수 있으므로 지정한 실행 파일을 확인한다.
+
+오늘 일정 실행 이력은 없었고, 마지막 전송 성공은 12월 18일이었다.
+Mac 전원 로그에는 오전 10시 전후 절전 유지보수 상태와 14:44 일반 Wake가 기록돼 있었다.
+n8n 워크플로우를 동기화하고 프로세스를 재시작해 오전 10시 트리거를 재등록했다.
+Mac이 잠들거나 꺼져 있으면 로컬 n8n은 정시 실행을 보장하지 못한다.
+정시 발송이 필수라면 절전 없이 켜진 호스트에서 운영해야 한다.
+
 ## Discord 운영 규칙
 
-- 봇이 접근 가능한 서버 내 모든 채널에서 bot mention이 있는 메시지만 chat으로 처리한다.
+- 봇이 접근 가능한 서버 내 모든 채널에서 봇 사용자 또는 해당 봇의 관리형 전용 역할 멘션을 chat으로 처리한다.
 - bot mention이 없는 일반 채널 메시지는 무시한다.
 - DM은 Owner 개인 작업이나 민감한 응답에 한해 제한적으로 처리한다.
 - 설정 변경과 시스템 변경은 Owner 권한으로 제한한다.
-- `/일정` slash command는 일정 추가 모달을 열고, 입력된 일정은 Google Calendar에 직접 저장한다.
+- `/일정` slash command는 일정 추가 모달을 열고, 제출 시 응답을 즉시 예약한 뒤 Google Calendar에 저장한다.
 - `/작업승인` slash command는 Owner 전용이며, 봇이 남긴 승인 대기 변경사항을 저장소별로 commit 후 push한다. 성공하거나 commit할 변경사항이 없으면 명령을 실행한 Discord thread를 자동으로 닫는다.
 - 자연어 일정 조회와 정기 브리핑은 Google Calendar의 실제 이벤트를 읽는다.
 

@@ -10,8 +10,11 @@ import {
   DISCORD_REQUEST_STATUS_REACTIONS,
   formatDiscordGatewayErrorReply,
   formatDiscordThreadName,
+  handleGatewayModalSubmit,
   loadRuntimeConfig,
+  normalizeDiscordBotRoleMentions,
   replyEphemeral,
+  routeDiscordMessage,
   roleForDiscordUser,
   sendDiscordThreadReply,
   truncateDiscordContent
@@ -62,6 +65,7 @@ test("Discord Gateway client can be constructed without logging in", () => {
 
 test("Discord Gateway formats thread names from mention content", () => {
   assert.equal(formatDiscordThreadName("<@123> 안녕"), "안녕");
+  assert.equal(formatDiscordThreadName("<@&456> 안녕"), "안녕");
   assert.equal(formatDiscordThreadName("<@123>"), "Hermes 대화");
   assert.equal(formatDiscordThreadName("x".repeat(100)).length, 80);
 });
@@ -322,6 +326,91 @@ test("Discord Gateway edits deferred interaction replies", async () => {
   assert.deepEqual(edits, ["승인 결과"]);
   assert.deepEqual(followUps, []);
 });
+
+test("Discord Gateway routes its own managed role mention as a bot request", () => {
+  const message = {
+    content: "<@&456> 오늘 일정 알려줘",
+    mentions: { roles: new Map([
+      ["456", { id: "456", managed: true, tags: { botId: "123" } }]
+    ]) }
+  };
+  const content = normalizeDiscordBotRoleMentions(message as never, "123");
+  const route = routeDiscordMessage({
+    id: "message-1", authorId: "owner-1", channelId: "channel-1",
+    content, isBot: false, isDirectMessage: false, mentionedUserIds: []
+  }, { botUserId: "123", ownerUserIds: ["owner-1"] });
+
+  assert.deepEqual(route, { kind: "chat", content: "오늘 일정 알려줘" });
+});
+
+test("Discord Gateway ignores unrelated and user-created role mentions", () => {
+  for (const role of [
+    { id: "456", managed: true, tags: { botId: "other-bot" } },
+    { id: "456", managed: false, tags: { botId: "123" } },
+    { id: "456", managed: false, tags: null }
+  ]) {
+    const message = { content: "<@&456> 안녕", mentions: { roles: new Map([["456", role]]) } };
+    const content = normalizeDiscordBotRoleMentions(message as never, "123");
+    assert.equal(content, message.content);
+    assert.deepEqual(routeDiscordMessage({
+      id: "message-1", authorId: "owner-1", channelId: "channel-1",
+      content, isBot: false, isDirectMessage: false, mentionedUserIds: []
+    }, { botUserId: "123", ownerUserIds: ["owner-1"] }), {
+      kind: "ignore", reason: "missing-bot-mention"
+    });
+  }
+});
+
+test("schedule modal acknowledges before Calendar work and edits the deferred reply", async () => {
+  const calls: string[] = [];
+  const replies: string[] = [];
+  const interaction = scheduleModalInteraction(calls, replies);
+  const runtime = {
+    schedule: {
+      async addEvent() {
+        assert.equal(interaction.deferred, true);
+        calls.push("calendar");
+        return {
+          event: { title: "회의", startsAt: new Date("2026-12-19T06:00:00Z"), timezone: "Asia/Seoul" },
+          calendar: { url: "https://calendar.google.com/event" }
+        };
+      }
+    }
+  };
+
+  await handleGatewayModalSubmit(interaction as never, runtime as never, config);
+  assert.deepEqual(calls, ["defer", "calendar", "edit"]);
+  assert.match(replies[0], /일정을 추가했습니다/);
+});
+
+test("schedule modal reports Calendar failures through the deferred reply", async () => {
+  const calls: string[] = [];
+  const replies: string[] = [];
+  const interaction = scheduleModalInteraction(calls, replies);
+  const runtime = {
+    schedule: {
+      async addEvent() {
+        assert.equal(interaction.deferred, true);
+        throw new Error("Google Calendar unavailable");
+      }
+    }
+  };
+
+  await handleGatewayModalSubmit(interaction as never, runtime as never, config);
+  assert.deepEqual(calls, ["defer", "edit"]);
+  assert.match(replies[0], /Google Calendar unavailable/);
+});
+
+function scheduleModalInteraction(calls: string[], replies: string[]) {
+  return {
+    customId: "schedule:add", deferred: false, replied: false,
+    channelId: "channel-1", guildId: "guild-1", user: { id: "owner-1" },
+    fields: { getTextInputValue: () => "value" },
+    async deferReply() { this.deferred = true; calls.push("defer"); },
+    async editReply(input: { content: string }) { calls.push("edit"); replies.push(input.content); },
+    async reply() { throw new Error("must edit the deferred reply"); }
+  };
+}
 
 const silentLogger = {
   info() {},

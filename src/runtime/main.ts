@@ -20,7 +20,17 @@ async function main(): Promise<void> {
       `Atlas runtime listening on http://${config.http.host}:${config.port}`
     );
   });
-  const discordClient = await startDiscordGateway(runtime, config);
+  const discordClient = await startDiscordGateway(runtime, config, {
+    info(message) {
+      console.log(`${new Date().toISOString()} ${message}`);
+    },
+    error(message, error) {
+      console.error(
+        `${new Date().toISOString()} ${message}`,
+        error instanceof Error ? error.stack ?? error.message : String(error ?? "")
+      );
+    }
+  });
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
