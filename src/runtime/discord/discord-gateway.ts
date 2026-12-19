@@ -3,6 +3,7 @@ import {
   Client,
   Events,
   GatewayIntentBits,
+  MessageFlags,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -707,7 +708,7 @@ async function handleGatewayInteraction(
   logger: DiscordGatewayLogger
 ): Promise<void> {
   if (interaction.isModalSubmit()) {
-    await handleGatewayModalSubmit(interaction, runtime, config);
+    await handleGatewayModalSubmit(interaction, runtime, config, logger);
     return;
   }
 
@@ -817,13 +818,18 @@ async function showScheduleModal(
 export async function handleGatewayModalSubmit(
   interaction: ModalSubmitInteraction,
   runtime: LocalRuntime,
-  config: RuntimeConfig
+  config: RuntimeConfig,
+  logger: DiscordGatewayLogger = console
 ): Promise<void> {
   if (interaction.customId !== "schedule:add") {
     return;
   }
 
-  await interaction.deferReply({ ephemeral: true });
+  logger.info(
+    `Discord schedule modal received. interactionId=${interaction.id} channelId=${interaction.channelId}`
+  );
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  logger.info(`Discord schedule modal acknowledged. interactionId=${interaction.id}`);
 
   try {
     const channelId = interaction.channelId;
@@ -844,6 +850,9 @@ export async function handleGatewayModalSubmit(
     });
     const event = result.event;
     const local = formatLocalDateTime(event.startsAt, event.timezone);
+    logger.info(
+      `Discord schedule saved to Google Calendar. interactionId=${interaction.id} eventId=${event.externalCalendarEventId}`
+    );
 
     await replyEphemeral(
       interaction,
@@ -862,6 +871,7 @@ export async function handleGatewayModalSubmit(
       true
     );
   } catch (error) {
+    logger.error(`Discord schedule submission failed. interactionId=${interaction.id}`, error);
     await replyEphemeral(
       interaction,
       error instanceof Error ? error.message : "일정 저장에 실패했습니다.",

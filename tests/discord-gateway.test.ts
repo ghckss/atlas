@@ -378,7 +378,7 @@ test("schedule modal acknowledges before Calendar work and edits the deferred re
     }
   };
 
-  await handleGatewayModalSubmit(interaction as never, runtime as never, config);
+  await handleGatewayModalSubmit(interaction as never, runtime as never, config, silentLogger);
   assert.deepEqual(calls, ["defer", "calendar", "edit"]);
   assert.match(replies[0], /일정을 추가했습니다/);
 });
@@ -396,14 +396,34 @@ test("schedule modal reports Calendar failures through the deferred reply", asyn
     }
   };
 
-  await handleGatewayModalSubmit(interaction as never, runtime as never, config);
+  const errors: string[] = [];
+  await handleGatewayModalSubmit(interaction as never, runtime as never, config, {
+    info() {},
+    error(message) { errors.push(message); }
+  });
   assert.deepEqual(calls, ["defer", "edit"]);
   assert.match(replies[0], /Google Calendar unavailable/);
+  assert.match(errors[0], /submission failed.*interactionId=interaction-1/);
+});
+
+test("schedule modal does not save an event if Discord cannot acknowledge it", async () => {
+  let calendarCalls = 0;
+  const interaction = {
+    customId: "schedule:add", id: "expired-interaction", channelId: "channel-1",
+    async deferReply() { throw new Error("Unknown interaction"); }
+  };
+  const runtime = { schedule: { async addEvent() { calendarCalls++; } } };
+
+  await assert.rejects(
+    handleGatewayModalSubmit(interaction as never, runtime as never, config, silentLogger),
+    /Unknown interaction/
+  );
+  assert.equal(calendarCalls, 0);
 });
 
 function scheduleModalInteraction(calls: string[], replies: string[]) {
   return {
-    customId: "schedule:add", deferred: false, replied: false,
+    id: "interaction-1", customId: "schedule:add", deferred: false, replied: false,
     channelId: "channel-1", guildId: "guild-1", user: { id: "owner-1" },
     fields: { getTextInputValue: () => "value" },
     async deferReply() { this.deferred = true; calls.push("defer"); },

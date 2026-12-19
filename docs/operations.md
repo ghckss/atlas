@@ -121,6 +121,10 @@ Docker 내부에서 뉴스 수집·LLM 요약·Calendar 조회, Mem0 검색, Dis
 일정 모달의 `Unknown interaction` 오류는 Calendar 요청 전에 응답을 예약하지 않아 발생했다.
 모달 제출은 즉시 `deferReply`하고 Calendar 작업이 끝나면 예약한 응답을 수정한다.
 서버 로그에는 시각을 기록하며 Discord 오류의 요청 URL이나 토큰 속성 전체를 출력하지 않는다.
+모달의 수신, 응답 예약 완료, Calendar 저장 성공, 실패를 interaction id로 연결해 기록한다.
+오류를 사용자에게 안내한 경우에도 실패 원인을 서버 로그에 남긴다.
+등록 점검에서는 실제 `ScheduleService.addEvent`로 알림을 끈 임시 일정을 생성하고,
+Calendar에서 재조회한 뒤 해당 진단 일정만 삭제해 쓰기 권한과 정리까지 확인했다.
 
 기존 `gpt-5.6-sol`은 이 계정에서 `model_not_in_accessible_catalog`로 실패했다.
 [공식 모델 교체 안내](https://learn.chatgpt.com/docs/models?surface=cli)에 따라 계정 접근을 확인하고,
