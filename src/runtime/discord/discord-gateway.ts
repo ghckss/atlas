@@ -1,17 +1,14 @@
 import {
-  ActionRowBuilder,
   Client,
   Events,
   GatewayIntentBits,
   MessageFlags,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
   ThreadAutoArchiveDuration,
+  type ButtonInteraction,
   type ChatInputCommandInteraction,
   type Interaction,
-  type ModalActionRowComponentBuilder,
   type ModalSubmitInteraction,
+  type StringSelectMenuInteraction,
   type Message
 } from "discord.js";
 import { formatLocalDateTime } from "../../application";
@@ -22,6 +19,12 @@ import type { RuntimeConfig } from "../config/runtime-config";
 import type { LocalRuntime } from "../create-runtime";
 import type { GitApprovalSnapshot } from "../git";
 import { handleRuntimeDiscordMessage } from "./discord-message-handler";
+import {
+  buildScheduleDatePicker,
+  buildScheduleModal,
+  parseScheduleDatePicker,
+  selectScheduleDate
+} from "./schedule-components";
 
 export interface DiscordGatewayLogger {
   info(message: string): void;
@@ -707,6 +710,11 @@ async function handleGatewayInteraction(
   config: RuntimeConfig,
   logger: DiscordGatewayLogger
 ): Promise<void> {
+  if (interaction.isButton() || interaction.isStringSelectMenu()) {
+    await handleScheduleDatePickerInteraction(interaction, config);
+    return;
+  }
+
   if (interaction.isModalSubmit()) {
     await handleGatewayModalSubmit(interaction, runtime, config, logger);
     return;
@@ -717,7 +725,10 @@ async function handleGatewayInteraction(
   }
 
   if (interaction.commandName === "일정") {
-    await showScheduleModal(interaction, config);
+    await interaction.reply({
+      ...buildScheduleDatePicker(interaction.user.id, todayInTimezone(config.schedule.timezone)),
+      flags: MessageFlags.Ephemeral
+    });
     return;
   }
 
@@ -767,52 +778,40 @@ async function approvePendingGitWork(
   }
 }
 
-async function showScheduleModal(
-  interaction: ChatInputCommandInteraction,
+export async function handleScheduleDatePickerInteraction(
+  interaction: ButtonInteraction | StringSelectMenuInteraction,
   config: RuntimeConfig
 ): Promise<void> {
-  const modal = new ModalBuilder()
-    .setCustomId("schedule:add")
-    .setTitle("일정 추가");
-  const today = todayInTimezone(config.schedule.timezone);
-  const titleInput = new TextInputBuilder()
-    .setCustomId("title")
-    .setLabel("일정")
-    .setPlaceholder("예: 병원 예약")
-    .setRequired(true)
-    .setMaxLength(100)
-    .setStyle(TextInputStyle.Short);
-  const dateInput = new TextInputBuilder()
-    .setCustomId("date")
-    .setLabel("날짜")
-    .setPlaceholder("YYYY-MM-DD")
-    .setValue(today)
-    .setRequired(true)
-    .setMaxLength(10)
-    .setStyle(TextInputStyle.Short);
-  const timeInput = new TextInputBuilder()
-    .setCustomId("time")
-    .setLabel("시간")
-    .setPlaceholder("HH:mm")
-    .setRequired(true)
-    .setMaxLength(5)
-    .setStyle(TextInputStyle.Short);
-  const notesInput = new TextInputBuilder()
-    .setCustomId("notes")
-    .setLabel("메모")
-    .setPlaceholder("선택 입력")
-    .setRequired(false)
-    .setMaxLength(300)
-    .setStyle(TextInputStyle.Paragraph);
+  if (!interaction.customId.startsWith("schedule:date:")) return;
+  const state = parseScheduleDatePicker(interaction.customId);
+  if (!state) {
+    await replyEphemeral(interaction, "일정 날짜 선택 요청이 올바르지 않습니다.", true);
+    return;
+  }
+  if (state.userId !== interaction.user.id) {
+    await replyEphemeral(interaction, "다른 사용자의 일정 등록 요청입니다.", true);
+    return;
+  }
 
-  modal.addComponents(
-    modalRow(titleInput),
-    modalRow(dateInput),
-    modalRow(timeInput),
-    modalRow(notesInput)
-  );
+  if (state.action === "continue" && interaction.isButton()) {
+    await interaction.showModal(buildScheduleModal(state.date, config.schedule.timezone));
+    return;
+  }
 
-  await interaction.showModal(modal);
+  const isSelection = ["year", "month", "day"].includes(state.action);
+  if (isSelection !== interaction.isStringSelectMenu()) {
+    await replyEphemeral(interaction, "일정 날짜 선택 요청이 올바르지 않습니다.", true);
+    return;
+  }
+
+  let date: string;
+  try {
+    date = selectScheduleDate(state, interaction.isStringSelectMenu() ? interaction.values[0] : undefined);
+  } catch (error) {
+    await replyEphemeral(interaction, error instanceof Error ? error.message : "날짜 선택에 실패했습니다.", true);
+    return;
+  }
+  await interaction.update(buildScheduleDatePicker(state.userId, date));
 }
 
 export async function handleGatewayModalSubmit(
@@ -821,7 +820,8 @@ export async function handleGatewayModalSubmit(
   config: RuntimeConfig,
   logger: DiscordGatewayLogger = console
 ): Promise<void> {
-  if (interaction.customId !== "schedule:add") {
+  const selectedDate = /^schedule:add:(\d{4}-\d{2}-\d{2})$/.exec(interaction.customId)?.[1];
+  if (interaction.customId !== "schedule:add" && !selectedDate) {
     return;
   }
 
@@ -843,8 +843,8 @@ export async function handleGatewayModalSubmit(
       discordGuildId: interaction.guildId ?? undefined,
       discordChannelId: channelId,
       title: interaction.fields.getTextInputValue("title"),
-      localDate: interaction.fields.getTextInputValue("date"),
-      localTime: interaction.fields.getTextInputValue("time"),
+      localDate: selectedDate ?? interaction.fields.getTextInputValue("date"),
+      localTime: selectedDate ? readSelectedScheduleTime(interaction) : interaction.fields.getTextInputValue("time"),
       notes: readOptionalModalValue(interaction, "notes"),
       timezone: config.schedule.timezone
     });
@@ -880,10 +880,16 @@ export async function handleGatewayModalSubmit(
   }
 }
 
-function modalRow(
-  input: TextInputBuilder
-): ActionRowBuilder<ModalActionRowComponentBuilder> {
-  return new ActionRowBuilder<ModalActionRowComponentBuilder>().addComponents(input);
+function readSelectedScheduleTime(interaction: ModalSubmitInteraction): string {
+  const hours = interaction.fields.getStringSelectValues("hour");
+  const minutes = interaction.fields.getStringSelectValues("minute");
+  if (
+    hours.length !== 1 || minutes.length !== 1 ||
+    !/^(?:[01]\d|2[0-3])$/.test(hours[0]) || !/^[0-5][05]$/.test(minutes[0])
+  ) {
+    throw new Error("시와 분을 다시 선택해주세요.");
+  }
+  return `${hours[0]}:${minutes[0]}`;
 }
 
 function readOptionalModalValue(
@@ -905,7 +911,7 @@ function roleForInteraction(
 }
 
 export async function replyEphemeral(
-  interaction: ChatInputCommandInteraction | ModalSubmitInteraction,
+  interaction: ChatInputCommandInteraction | ModalSubmitInteraction | ButtonInteraction | StringSelectMenuInteraction,
   content: string,
   ephemeral: boolean
 ): Promise<void> {

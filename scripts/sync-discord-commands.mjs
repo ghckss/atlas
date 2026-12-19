@@ -22,7 +22,7 @@ const commands = [
     .setDescription("Hermes 설정 접근 권한을 확인합니다."),
   new SlashCommandBuilder()
     .setName("일정")
-    .setDescription("일정을 추가하는 입력 모달을 엽니다."),
+    .setDescription("날짜와 시간을 선택해 일정을 추가합니다."),
   new SlashCommandBuilder()
     .setName("작업승인")
     .setDescription("봇이 수정한 작업을 commit 후 push합니다. Owner 전용입니다.")
